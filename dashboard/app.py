@@ -21,6 +21,7 @@ if PROJECT_ROOT not in sys.path:
 import av
 from streamlit_webrtc import webrtc_streamer, WebRtcMode, AudioProcessorBase, RTCConfiguration
 from src.aam.pipeline import AdaptiveAudioEnhancer
+from src.bnem.background_enhancer import BackgroundNoiseEnhancer
 from src.efm.model import SCENE_CLASSES
 from src.efm.ledger import ZeroVoiceAuditLedger, SQLiteAuditLedger
 from src.evaluation.verify_ledger import AuditLedgerVerifier
@@ -217,6 +218,17 @@ def load_enhancer():
 
 
 @st.cache_resource
+def load_bnem_enhancer():
+    """Cached instantiation of Path C / BNEM Background Noise Enhancer sharing DC-CRN weights."""
+    enh = load_enhancer()
+    return BackgroundNoiseEnhancer(
+        sample_rate=16000,
+        dccrn=enh.dccrn,
+        device=enh.device
+    )
+
+
+@st.cache_resource
 def load_voice_note_processor():
     """Cached voice note processor for custom audio conversion and enhancement."""
     ledger_path = os.path.join(PROJECT_ROOT, "exports", "logs", "audit_ledger.db")
@@ -352,6 +364,7 @@ if not selected_tab:
 
 # Load Enhancer & Dataset
 enhancer = load_enhancer()
+bnem_enhancer = load_bnem_enhancer()
 manifest = load_manifest()
 samples = manifest.get("samples", [])
 
@@ -359,8 +372,8 @@ samples = manifest.get("samples", [])
 # TAB 1: AUDIO ENHANCEMENT
 # ==============================================================================
 if selected_tab == "Audio Enhancement":
-    st.markdown("### 🎧 Multi-Channel Spatial Audio Enhancement & A/B Switchboard")
-    st.markdown("<p style='color: #9CA3AF; font-size: 13px; margin-top: -8px;'>Analyze causal 5-stage enhancement: 4-Ch MVDR spatial beamforming &rarr; DC-CRN CRM separation &rarr; Dynamic notching &rarr; Consonant peaking EQ &rarr; Peak limiter.</p>", unsafe_allow_html=True)
+    st.markdown("### 🎧 Forensic Ambient & Spatial Audio Enhancement Switchboard")
+    st.markdown("<p style='color: #9CA3AF; font-size: 13px; margin-top: -8px;'>Dual-Priority DSP Suite: Isolate and amplify surrounding environmental acoustics (BNEM) above standard 5-stage Human Speech Enhancement (AAM).</p>", unsafe_allow_html=True)
 
     if not samples:
         st.warning("No synthetic samples found in data/synthetic/dataset_manifest.json.")
@@ -380,6 +393,95 @@ if selected_tab == "Audio Enhancement":
             mix_4ch, sr = sf.read(mix_path, dtype='float32')
             clean_ref, _ = sf.read(ref_path, dtype='float32')
 
+            noisy_ch0 = mix_4ch[:, 0] if mix_4ch.ndim > 1 else mix_4ch
+
+            # ------------------------------------------------------------------
+            # PRIORITY SECTION 1: BACKGROUND NOISE ENHANCEMENT (FORENSIC AMBIENT)
+            # ------------------------------------------------------------------
+            st.markdown("#### 🔍 1. Background Noise Enhancement (Forensic Ambient Mode)")
+            st.markdown("<p style='color: #9CA3AF; font-size: 12px; margin-top: -6px;'>Suppresses foreground human voice via 0&deg; Spatial Null Steering + Complementary DC-CRN CRM (1 &minus; M) + VAD gating, while preserving &amp; amplifying full-spectrum ambient cues.</p>", unsafe_allow_html=True)
+
+            bg_ctrl1, bg_ctrl2, bg_ctrl3 = st.columns([2, 2, 1.5])
+            with bg_ctrl1:
+                tab1_bg_gain = st.slider("Ambient Gain Boost (dB)", 0.0, 24.0, 12.0, step=1.0, key="tab1_bg_gain")
+            with bg_ctrl2:
+                tab1_speech_supp = st.slider("Speech Suppression Strength", 0.0, 1.0, 0.85, step=0.05, key="tab1_speech_supp")
+            with bg_ctrl3:
+                tab1_efm_bg = st.checkbox("EFM Context on Isolated Bg", value=False, key="tab1_efm_bg")
+
+            enhanced_bg, bg_tel = bnem_enhancer.enhance_background(
+                mix_4ch,
+                ambient_gain_db=tab1_bg_gain,
+                speech_suppression=tab1_speech_supp
+            )
+
+            min_bg_len = min(len(noisy_ch0), len(enhanced_bg))
+            noisy_bg_ref = noisy_ch0[:min_bg_len]
+            enhanced_bg = enhanced_bg[:min_bg_len]
+
+            bg_c1, bg_c2, bg_c3, bg_c4 = st.columns(4)
+            with bg_c1:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-card-label">Ambient AGC Gain</div>
+                    <div class="metric-card-val" style="color: #06B6D4;">+{bg_tel['agc_applied_gain_db']} dB</div>
+                    <div class="metric-card-sub">Full-Spectrum Preservation</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with bg_c2:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-card-label">Speech Suppression</div>
+                    <div class="metric-card-val" style="color: #10B981;">-{bg_tel['speech_attenuation_db']} dB</div>
+                    <div class="metric-card-sub">Floor &beta; = {bg_tel['vocal_floor_beta']}</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with bg_c3:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-card-label">Isolated Ambient SPL</div>
+                    <div class="metric-card-val">{bg_tel['background_spl_db']} dBA</div>
+                    <div class="metric-card-sub">Peak &le; {bg_tel['bg_peak_dbfs']} dBFS</div>
+                </div>
+                """, unsafe_allow_html=True)
+            with bg_c4:
+                if tab1_efm_bg:
+                    vn_tmp = load_voice_note_processor()
+                    bg_env, bg_conf, _, _ = vn_tmp.classify_rolling(enhanced_bg, window_sec=2.0, hop_sec=1.0, raw_audio_mono=enhanced_bg)
+                    ctx_label = f"{bg_env}"
+                    ctx_sub = f"EFM Conf: {bg_conf*100:.1f}%"
+                else:
+                    ctx_label = "0° NULL + CRM" if bg_tel["spatial_null_active"] else "MONO (1-M) CRM"
+                    ctx_sub = f"Mode: {bg_tel['mode']}"
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-card-label">Forensic Spatial Route</div>
+                    <div class="metric-card-val" style="font-size: 16px; color: #06B6D4;">{ctx_label}</div>
+                    <div class="metric-card-sub">{ctx_sub}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
+            b_a1, b_a2 = st.columns(2)
+            with b_a1:
+                st.markdown("**1. Raw Input Mixture (Ch 0)**")
+                st.audio(noisy_bg_ref, sample_rate=sr)
+            with b_a2:
+                st.markdown("**2. Enhanced Background Audio (Speech Suppressed)**")
+                st.audio(enhanced_bg, sample_rate=sr)
+
+            bg_sp1, bg_sp2 = st.columns(2)
+            with bg_sp1:
+                st.pyplot(plot_spectrogram(noisy_bg_ref, sr=sr, title=f"Raw Mixture Spectrogram ({selected_sample['environment']})"))
+            with bg_sp2:
+                st.pyplot(plot_spectrogram(enhanced_bg, sr=sr, title="Enhanced Background Spectrogram (Ambient Isolated)"))
+
+            st.markdown("---")
+
+            # ------------------------------------------------------------------
+            # SECTION 2: HUMAN SPEECH ENHANCEMENT (EXISTING AAM SWITCHBOARD)
+            # ------------------------------------------------------------------
+            st.markdown("#### 🗣️ 2. Human Speech Enhancement (5-Stage Causal AAM)")
+
             # Run 5-stage enhancement
             enhanced, telemetry = enhancer.enhance(
                 mix_4ch,
@@ -388,7 +490,6 @@ if selected_tab == "Audio Enhancement":
                 clean_ref=clean_ref
             )
 
-            noisy_ch0 = mix_4ch[:, 0] if mix_4ch.ndim > 1 else mix_4ch
             min_len = min(len(clean_ref), len(enhanced), len(noisy_ch0))
             clean_ref = clean_ref[:min_len]
             noisy_ch0 = noisy_ch0[:min_len]
@@ -536,6 +637,16 @@ elif selected_tab == "Voice Note":
 
     vn_processor = load_voice_note_processor()
 
+    # Priority Forensic Ambient Isolation Controls (Shared across File Upload & Live WebRTC Stream)
+    with st.expander("🎚️ Forensic Background Noise Enhancement Settings (Ambient Isolation Controls)", expanded=True):
+        vn_c1, vn_c2, vn_c3 = st.columns([2, 2, 1.5])
+        with vn_c1:
+            vn_bg_gain_db = st.slider("Ambient Gain Boost (dB)", 0.0, 24.0, 12.0, step=1.0, key="vn_bg_gain_db")
+        with vn_c2:
+            vn_speech_supp = st.slider("Speech Suppression Strength", 0.0, 1.0, 0.85, step=0.05, key="vn_speech_supp")
+        with vn_c3:
+            vn_efm_on_bg = st.checkbox("Run Path A EFM on Background", value=False, key="vn_efm_on_bg")
+
     # Split View: Option A (Static File Upload) vs Option B (Continuous WebRTC Live Stream)
     col_static, col_stream = st.columns(2, gap="large")
 
@@ -562,12 +673,15 @@ elif selected_tab == "Voice Note":
             """, unsafe_allow_html=True)
 
             if st.button("🚀 Process File (Forensics + Enhancement)", type="primary", use_container_width=True, key="btn_process_static"):
-                with st.spinner("Processing Voice Note: Ingestion Normalization &rarr; Path A Forensic EFM &rarr; Path B Mono DC-CRN & Consonant Peaking EQ..."):
+                with st.spinner("Processing Voice Note: Forensic Background Isolation (BNEM) &rarr; Path A EFM &rarr; Path B Speech Enhancement..."):
                     start_p = time.perf_counter()
                     result_static = vn_processor.process_voice_note(
                         uploaded_file,
                         filename=uploaded_file.name,
-                        session_id="voice_note_static_file"
+                        session_id="voice_note_static_file",
+                        ambient_gain_db=vn_bg_gain_db,
+                        speech_suppression=vn_speech_supp,
+                        analyze_background_with_efm=vn_efm_on_bg
                     )
                     duration_p = time.perf_counter() - start_p
                 st.session_state["static_result"] = result_static
@@ -577,6 +691,30 @@ elif selected_tab == "Voice Note":
                 res = st.session_state["static_result"]
                 dur_ms = st.session_state.get("static_duration_ms", 0.0)
                 st.success(f"Processing Complete in {dur_ms:.1f} ms! Audio duration: {res['duration_seconds']}s")
+
+                # 1. PRIORITY: BACKGROUND NOISE ENHANCEMENT (FORENSIC AMBIENT)
+                bg_tel_s = res.get("bnem_telemetry", {})
+                st.markdown("##### 🔍 1. Enhanced Background Audio (Forensic Ambient Mode)")
+                if "enhanced_background_audio" in res:
+                    bg_s1, bg_s2 = st.columns(2)
+                    with bg_s1:
+                        st.markdown(f"<span style='color:#06B6D4; font-size:12px; font-weight:600;'>Ambient AGC Gain: +{bg_tel_s.get('agc_applied_gain_db', 0.0)} dB</span>", unsafe_allow_html=True)
+                    with bg_s2:
+                        st.markdown(f"<span style='color:#10B981; font-size:12px; font-weight:600;'>Speech Suppressed: -{bg_tel_s.get('speech_attenuation_db', 0.0)} dB</span>", unsafe_allow_html=True)
+                    if "bg_environment" in bg_tel_s:
+                        st.info(f"Isolated Background EFM Context: **{bg_tel_s['bg_environment']}** ({bg_tel_s['bg_confidence']*100:.1f}%)")
+
+                    st.markdown("**Enhanced Background Audio (Surroundings Isolated)**")
+                    st.audio(res["enhanced_background_audio"], sample_rate=16000)
+
+                    s_sp1, s_sp2 = st.columns(2)
+                    with s_sp1:
+                        st.pyplot(plot_spectrogram(res["input_audio_mono"], sr=16000, title="Raw Input Spectrogram"))
+                    with s_sp2:
+                        st.pyplot(plot_spectrogram(res["enhanced_background_audio"], sr=16000, title="Enhanced Background Spectrogram"))
+
+                st.markdown("---")
+                st.markdown("##### 🗣️ 2. Human Speech Enhancement & Path A Telemetry")
 
                 m1, m2 = st.columns(2)
                 with m1:
@@ -736,12 +874,15 @@ elif selected_tab == "Voice Note":
             if active_proc is not None:
                 captured_audio = active_proc.get_full_session_audio()
                 if len(captured_audio) >= 8000:
-                    with st.spinner("Running Path B 5-Stage Enhancement on Live Recording..."):
+                    with st.spinner("Running BNEM Ambient Isolation & Path B Enhancement on Live Recording..."):
                         start_p = time.perf_counter()
                         res_session = vn_processor.enhance_live_session_audio(
                             captured_audio,
                             session_telemetry=active_proc.get_session_telemetry(),
-                            session_id="voice_note_live"
+                            session_id="voice_note_live",
+                            ambient_gain_db=vn_bg_gain_db,
+                            speech_suppression=vn_speech_supp,
+                            analyze_background_with_efm=vn_efm_on_bg
                         )
                         dur_live_ms = (time.perf_counter() - start_p) * 1000.0
                     st.session_state["live_session_result"] = res_session
@@ -753,13 +894,16 @@ elif selected_tab == "Voice Note":
         if has_captured_audio:
             dur_cap_s = len(captured_for_btn) / 16000.0
             st.markdown(f"<span style='color: #10B981; font-weight: 600; font-size: 12px;'>Transient RAM Buffer Ready: <b>{dur_cap_s:.1f}s</b> captured (zero raw audio stored on disk).</span>", unsafe_allow_html=True)
-        if st.button("✨ Enhance Captured Live Recording", key="btn_enhance_live_stream", type="primary", use_container_width=True, disabled=not has_captured_audio):
-            with st.spinner("Running Path B 5-Stage Enhancement on Live Recording..."):
+        if st.button("✨ Enhance Captured Live Recording (Background + Speech)", key="btn_enhance_live_stream", type="primary", use_container_width=True, disabled=not has_captured_audio):
+            with st.spinner("Running BNEM Ambient Isolation & Path B Enhancement on Live Recording..."):
                 start_p = time.perf_counter()
                 res_session = vn_processor.enhance_live_session_audio(
                     captured_for_btn,
                     session_telemetry=active_proc.get_session_telemetry() if active_proc is not None else None,
-                    session_id="voice_note_live"
+                    session_id="voice_note_live",
+                    ambient_gain_db=vn_bg_gain_db,
+                    speech_suppression=vn_speech_supp,
+                    analyze_background_with_efm=vn_efm_on_bg
                 )
                 dur_live_ms = (time.perf_counter() - start_p) * 1000.0
             st.session_state["live_session_result"] = res_session
@@ -823,6 +967,41 @@ elif selected_tab == "Voice Note":
                 """, unsafe_allow_html=True)
 
             st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+
+            # 1. PRIORITY SECTION ABOVE SPEECH: FORENSIC BACKGROUND NOISE ENHANCEMENT
+            if "enhanced_background_audio" in res_l:
+                bg_tel_l = res_l.get("bnem_telemetry", {})
+                st.markdown("##### 🔍 1. Background Noise Enhancement (Forensic Ambient Mode)")
+                st.markdown(f"<p style='color: #9CA3AF; font-size: 12px; margin-top: -6px;'>Ambient AGC Boost: <b style='color:#06B6D4;'>+{bg_tel_l.get('agc_applied_gain_db', 0.0)} dB</b> | Foreground Speech Suppression: <b style='color:#10B981;'>-{bg_tel_l.get('speech_attenuation_db', 0.0)} dB</b> | Peak: {bg_tel_l.get('bg_peak_dbfs', -1.5)} dBFS</p>", unsafe_allow_html=True)
+                if "bg_environment" in bg_tel_l:
+                    st.info(f"Isolated Background EFM Context: **{bg_tel_l['bg_environment']}** ({bg_tel_l['bg_confidence']*100:.1f}%)")
+
+                bg_play_l, bg_play_r = st.columns(2)
+                with bg_play_l:
+                    st.markdown("**🎙️ Raw Live Recording**")
+                    st.audio(res_l["raw_wav_bytes"], format="audio/wav")
+                with bg_play_r:
+                    st.markdown("**🔍 Enhanced Background Audio (Surroundings Isolated)**")
+                    st.audio(res_l["enhanced_background_wav_bytes"], format="audio/wav")
+                    st.download_button(
+                        "⬇️ Download Enhanced Background WAV",
+                        data=res_l["enhanced_background_wav_bytes"],
+                        file_name="acoustic_truth_live_background.wav",
+                        mime="audio/wav",
+                        key="btn_download_live_bg_wav",
+                        use_container_width=True
+                    )
+
+                bg_sp_l, bg_sp_r = st.columns(2)
+                with bg_sp_l:
+                    st.pyplot(plot_spectrogram(res_l["raw_audio_16k"], sr=16000, title="Raw Live Input Spectrogram"))
+                with bg_sp_r:
+                    st.pyplot(plot_spectrogram(res_l["enhanced_background_audio"], sr=16000, title="Enhanced Background Spectrogram"))
+
+                st.markdown("---")
+
+            # 2. HUMAN SPEECH ENHANCEMENT SECTION (INTACT BELOW BACKGROUND)
+            st.markdown("##### 🗣️ 2. Human Speech Enhancement (Path B Causal AAM)")
 
             # Side-by-Side A/B Audio Players
             ab_left, ab_right = st.columns(2)

@@ -16,6 +16,7 @@ from src.efm.features import AudioFeatureExtractor
 from src.efm.model import LightweightEFMClassifier, SCENE_CLASSES
 from src.efm.ledger import SQLiteAuditLedger
 from src.aam.pipeline import AdaptiveAudioEnhancer
+from src.bnem.background_enhancer import BackgroundNoiseEnhancer
 from src.pipeline.context_router import ContextRouter
 from src.pipeline.audio_router import DynamicAudioRouter
 
@@ -100,6 +101,13 @@ class VoiceNoteProcessor:
         self.enhancer = AdaptiveAudioEnhancer(
             sample_rate=sample_rate,
             model_path=dccrn_model_path if os.path.exists(dccrn_model_path) else None,
+            device=self.device
+        )
+
+        # Path C / BNEM: Forensic Background Noise Enhancer (shares CausalDCCRN weights)
+        self.bnem = BackgroundNoiseEnhancer(
+            sample_rate=sample_rate,
+            dccrn=self.enhancer.dccrn,
             device=self.device
         )
 
@@ -489,13 +497,17 @@ class VoiceNoteProcessor:
         self,
         input_source: Union[bytes, io.BytesIO, str, Any],
         filename: str = "voice_note.wav",
-        session_id: str = "voice_note_live"
+        session_id: str = "voice_note_live",
+        ambient_gain_db: float = 12.0,
+        speech_suppression: float = 0.85,
+        analyze_background_with_efm: bool = False
     ) -> Dict[str, Any]:
         """
-        Full dual-path execution for a custom voice note:
+        Full dual/triple-path execution for a custom voice note:
           - Dynamic-Length Ingestion (No 5-second truncation)
           - Hardware-Agnostic Routing (1-ch mono vs multi-ch beamforming)
           - Path A: Continuous Rolling EFM CNN Classification (2.0s window, 1.0s hop)
+          - BNEM: Forensic Background Noise Enhancement (Complementary CRM + AGC)
           - Path B: 5-Stage Active Speech Enhancement Engine (Never untouched)
           - Audit Ledger: Signed record generation into concurrent SQLite WAL database
         """
@@ -526,7 +538,21 @@ class VoiceNoteProcessor:
             raw_audio_mono=raw_mono
         )
 
-        # 4. Path B: 5-Stage Active Speech Enhancement (Actively filtered, never untouched)
+        # 4A. BNEM: Background Noise Enhancement (Forensic Ambient Isolation)
+        bnem_input = raw_audio_data if (beamform and raw_route["audio_multichannel"] is not None) else audio_mono
+        enhanced_bg_audio, bnem_telemetry = self.bnem.enhance_background(
+            bnem_input,
+            ambient_gain_db=ambient_gain_db,
+            speech_suppression=speech_suppression
+        )
+        if analyze_background_with_efm and len(enhanced_bg_audio) > 0:
+            bg_env, bg_conf, _, _ = self.classify_rolling(
+                enhanced_bg_audio, window_sec=2.0, hop_sec=1.0, raw_audio_mono=enhanced_bg_audio
+            )
+            bnem_telemetry["bg_environment"] = bg_env
+            bnem_telemetry["bg_confidence"] = round(bg_conf, 3)
+
+        # 4B. Path B: 5-Stage Active Speech Enhancement (Actively filtered, never untouched)
         enhanced_mono, telemetry = self.enhance_fail_safe(
             audio_mono,
             ambient_spl_db=acoustics["ambient_spl_db"]
@@ -575,6 +601,9 @@ class VoiceNoteProcessor:
             "duration_seconds": round(len(audio_mono) / self.sample_rate, 2),
             "input_audio_mono": audio_mono,
             "enhanced_audio": enhanced_mono,
+            "enhanced_speech_audio": enhanced_mono,
+            "enhanced_background_audio": enhanced_bg_audio,
+            "bnem_telemetry": bnem_telemetry,
             "environment": pred_env,
             "confidence": round(confidence, 3),
             "class_probabilities": prob_dict,
@@ -605,7 +634,10 @@ class VoiceNoteProcessor:
         self,
         raw_audio_16k: np.ndarray,
         session_telemetry: Optional[List[Dict[str, Any]]] = None,
-        session_id: str = "voice_note_live"
+        session_id: str = "voice_note_live",
+        ambient_gain_db: float = 12.0,
+        speech_suppression: float = 0.85,
+        analyze_background_with_efm: bool = False
     ) -> Dict[str, Any]:
         """
         Executes full Path B enhancement and in-memory PCM16 WAV packaging on a captured
@@ -692,11 +724,32 @@ class VoiceNoteProcessor:
         telemetry["dccrn_applied"] = True
         telemetry["mask_floor_alpha"] = 0.15
 
-        # 5. Encode Raw & Enhanced PCM16 WAV strictly in transient RAM (io.BytesIO)
+        # 5. BNEM: Background Noise Enhancement on captured live session audio
+        bnem_input = raw_arr if (beamform and audio_mc is not None) else proc_mono
+        enhanced_bg_audio, bnem_telemetry = self.bnem.enhance_background(
+            bnem_input,
+            ambient_gain_db=ambient_gain_db,
+            speech_suppression=speech_suppression
+        )
+        if len(enhanced_bg_audio) != len(raw_mono):
+            enhanced_bg_audio = (
+                enhanced_bg_audio[:len(raw_mono)]
+                if len(enhanced_bg_audio) > len(raw_mono)
+                else np.pad(enhanced_bg_audio, (0, len(raw_mono) - len(enhanced_bg_audio)))
+            )
+        if analyze_background_with_efm and len(enhanced_bg_audio) > 0:
+            bg_env, bg_conf, _, _ = self.classify_rolling(
+                enhanced_bg_audio, window_sec=2.0, hop_sec=1.0, raw_audio_mono=enhanced_bg_audio
+            )
+            bnem_telemetry["bg_environment"] = bg_env
+            bnem_telemetry["bg_confidence"] = round(bg_conf, 3)
+
+        # 6. Encode Raw, Enhanced Speech & Enhanced Background PCM16 WAV strictly in transient RAM
         raw_wav_bytes = self._encode_wav_pcm16_bytes(raw_mono, self.sample_rate)
         enhanced_wav_bytes = self._encode_wav_pcm16_bytes(enhanced_mono, self.sample_rate)
+        enhanced_bg_wav_bytes = self._encode_wav_pcm16_bytes(enhanced_bg_audio, self.sample_rate)
 
-        # 6. Append Zero-Voice cryptographic audit record (strictly telemetry metadata, zero audio bytes)
+        # 7. Append Zero-Voice cryptographic audit record (strictly telemetry metadata, zero audio bytes)
         ledger_dir = os.path.dirname(self.ledger_path)
         if ledger_dir:
             os.makedirs(ledger_dir, exist_ok=True)
@@ -732,8 +785,12 @@ class VoiceNoteProcessor:
             "duration_seconds": round(len(raw_mono) / self.sample_rate, 2),
             "raw_audio_16k": raw_mono,
             "enhanced_audio": enhanced_mono,
+            "enhanced_speech_audio": enhanced_mono,
+            "enhanced_background_audio": enhanced_bg_audio,
             "raw_wav_bytes": raw_wav_bytes,
             "enhanced_wav_bytes": enhanced_wav_bytes,
+            "enhanced_background_wav_bytes": enhanced_bg_wav_bytes,
+            "bnem_telemetry": bnem_telemetry,
             "environment": dom_env,
             "confidence": round(confidence, 3),
             "mean_spl_db": round(mean_spl, 1),
