@@ -1,0 +1,42 @@
+# Python & IDE Artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets & Credentials
+secret_key.bin
+*.pem
+*.key
+.env
+
+# Heavy Raw & Synthetic Audio Datasets (GitHub 100 MB limit protection)
+data/LibriSpeech/
+data/ESC-50/
+data/indic_clean_hindi/
+data/synthetic/
+data/processed/
+*.tar.gz
+*.zip
+
+# Runtime SQLite WAL / Temp Logs (preserve audit_ledger.db and reports)
+exports/logs/*.db-wal
+exports/logs/*.db-shm
+exports/logs/test_*.json
+test_ledg.json
+
+# Model export temporary scratch
+exports/models/_temp_*
+
+# LaTeX build intermediates (keep .tex and .pdf)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk

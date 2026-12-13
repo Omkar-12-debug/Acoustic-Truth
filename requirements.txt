@@ -1,0 +1,15 @@
+torch
+torchaudio
+librosa
+soundfile
+scipy
+numpy
+pyroomacoustics
+tqdm
+pydantic
+cryptography
+streamlit
+pesq
+pystoi
+pytest
+datasets

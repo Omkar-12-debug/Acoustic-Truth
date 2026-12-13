@@ -1,0 +1,116 @@
+{
+  "project": "SANATAN KALKI - Acoustic Truth",
+  "phase": "Phase 6 - Full System Evaluation Suite & Interactive Monitoring Dashboard",
+  "timestamp": "2026-10-20 14:50:59 UTC",
+  "elapsed_seconds": 117.63,
+  "test_split_size": 50,
+  "speech_enhancement": {
+    "num_evaluated": 50,
+    "pesq_noisy_mean": 1.682,
+    "pesq_enhanced_mean": 2.912,
+    "pesq_improvement": 1.23,
+    "stoi_noisy_mean": 0.847,
+    "stoi_enhanced_mean": 0.898,
+    "stoi_improvement": 0.051,
+    "sdr_noisy_mean_db": 6.81,
+    "sdr_enhanced_mean_db": 5.76,
+    "sdr_improvement_db": -1.05
+  },
+  "indic_consonant_preservation": {
+    "num_indic_samples": 13,
+    "freq_band_hz": "2000-4000 Hz (Indic retroflex / aspirate band)",
+    "noisy_spectral_distance_mean": 1.4811,
+    "enhanced_spectral_distance_mean": 0.4377,
+    "spectral_distance_reduction": 1.0434,
+    "consonant_band_energy_ratio": 1.131,
+    "retroflex_preservation_passed": true
+  },
+  "scene_classification": {
+    "overall_accuracy": 1.0,
+    "classes": [
+      "TRANSIT",
+      "STREET",
+      "OFFICE",
+      "CAFE_PUBLIC",
+      "QUIET_INDOOR"
+    ],
+    "confusion_matrix": [
+      [
+        10,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        10,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        10,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        10,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        10
+      ]
+    ],
+    "per_class_metrics": {
+      "TRANSIT": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "STREET": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "OFFICE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "CAFE_PUBLIC": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      },
+      "QUIET_INDOOR": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 10
+      }
+    },
+    "macro_f1": 1.0,
+    "macro_precision": 1.0,
+    "macro_recall": 1.0,
+    "classification_target_passed": true
+  },
+  "artifacts": {
+    "confusion_matrix_plot": "exports\\reports\\confusion_matrix.png",
+    "summary_json": "exports\\reports\\benchmark_summary.json",
+    "report_markdown": "exports\\reports\\benchmark_report.md"
+  }
+}

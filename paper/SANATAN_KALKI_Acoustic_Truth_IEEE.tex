@@ -1,0 +1,240 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\makeatletter
+\newcommand{\linebreakand}{%
+  \end{@IEEEauthorhalign}
+  \hfill\mbox{}\par
+  \mbox{}\hfill\begin{@IEEEauthorhalign}
+}
+\makeatother
+
+\begin{document}
+
+\title{SANATAN KALKI -- Acoustic Truth: Context-Aware Forensic Traceability and Adaptive Audio Enhancement System}
+
+\author{
+\IEEEauthorblockN{Prof. Dipti Gaikwad}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+dipti.gaikwad24@vit.edu}
+\and
+\IEEEauthorblockN{Bhavesh Mundake}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+bhavesh.mundake24@vit.edu}
+\and
+\IEEEauthorblockN{Omkar Waghade}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+waghade.omkar24@vit.edu}
+\linebreakand
+\IEEEauthorblockN{Parth Moghe}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+parth.moghe24@vit.edu}
+\and
+\IEEEauthorblockN{Arnav Pachori}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+arnav.pachori24@vit.edu}
+\and
+\IEEEauthorblockN{Heet Patel}
+\IEEEauthorblockA{\textit{Dept. of Artificial Intelligence and} \\
+\textit{Machine Learning} \\
+Vishwakarma Institute of Technology \\
+Pune, India \\
+heet.patel24@vit.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Conventional active noise cancellation discards ambient context while muffling 2--4~kHz speech consonants, whereas recording raw call audio violates privacy. Practical deployments must also handle mid-meeting unmuting, heterogeneous 1-to-4 channel microphones, and non-stationary Indian urban noise. We propose \textit{SANATAN KALKI -- Acoustic Truth}, a hardware-agnostic Split-Path Edge AI framework. Upon dynamic channel routing, Path~A executes 2.0~s rolling-window (1.0~s hop) environmental forensics using 128-band log-Mel spectrograms, 40-D MFCCs, and a sub-500K-parameter depthwise-separable CNN, logging five scene classes and vocal activity ratios into a zero-voice, HMAC-SHA256 hash-chained SQLite WAL ledger. Steered by Path~A context, Path~B cascades conditional $60^\circ$ MVDR beamforming, overlap-add causal DC-CRN ($\alpha=0.15$ mask floor), dynamic high-$Q$ biquad notching, 2--4~kHz Indic/English consonant peaking equalization, and a $<5$~ms acoustic shock limiter targeting $\le 10$~ms latency.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Acoustic Scene Classification, Speech Enhancement, Audio Forensics, Complex Spectral Mapping, MVDR Beamforming, Privacy-by-Design, Edge AI, Real-Time DSP.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Remote enterprises and mobile communicators face conflicting acoustic demands: organizations need verifiable proof of participants' physical surroundings and engagement without storing private speech, while commuters, presenters, and hearing-impaired listeners suffer acoustic saturation from non-stationary urban noise (vehicle horns, rail squeal, barking dogs, and chatter). Conventional noise cancellation treats ambient sound as waste, erasing contextual evidence and suppressing the 2--4~kHz consonant band vital to English and Indian retroflex (\texttt{t}/\texttt{d}) and aspirate intelligibility. Real-world systems must also classify speech immediately upon mid-call unmuting via sliding windows, support 1-channel consumer microphones alongside 2-to-4 channel arrays without matrix crashes, and guarantee lock-free concurrent multi-user forensic logging.
+
+\textit{SANATAN KALKI -- Acoustic Truth} reframes background sound as a dual-purpose asset---a zero-voice forensic metadata source and a closed-loop control prior for adaptive speech enhancement. Under active software prototyping toward embedded deployment, this paper makes four contributions:
+\begin{itemize}
+    \item \textbf{Hardware-Agnostic Split-Path Routing:} A dynamic tensor router decoupling 1-channel monaural inputs (bypassing MVDR inversion) from 2-to-4 channel arrays (activating $60^\circ$ MVDR beamforming).
+    \item \textbf{Rolling Zero-Voice Forensic Ledger:} A 2.0~s sliding-window (1.0~s hop) Environmental Forensic Module (EFM) pairing a $<500$K-parameter depthwise-separable CNN and 60~s Vocal Activity Ratio (VAR) profiler with a concurrent, HMAC-SHA256 hash-chained SQLite WAL ledger storing zero raw voice.
+    \item \textbf{Causal Consonant-Preserving DSP Cascade:} An Adaptive Audio Enhancement Module (AAM) integrating overlap-add causal DC-CRN ($\alpha=0.15$ floor), dynamic high-$Q$ biquad notching, 2--4~kHz Indic/English consonant EQ, and a $<5$~ms shock limiter.
+    \item \textbf{Edge Compression and WebRTC Interface:} An INT8 architecture targeting $\le 1.5$~MB footprint and $\le 10$~ms frame latency inside a live browser WebRTC monitoring dashboard.
+\end{itemize}
+
+\section{Literature Review}
+Prior audio intelligence research spans four siloed pillars: causal speech enhancement, multi-microphone beamforming and psychoacoustics, edge acoustic scene classification (ASC), and audio forensics.
+
+\subsection{Causal Speech Enhancement and Complex Spectral Mapping}
+Complex spectral mapping preserves phase by operating on real and imaginary STFT components. Tan and Wang~\cite{tan2020gcrn} proposed GCRN using gated 2-D convolutions and grouped LSTMs on WSJ0 SI-84 and NOISEX-92 (PESQ-WB~$2.94$ vs.\ $2.76$ baseline at $0$~dB SNR; $9.7$~M params). For cross-corpus generalization across LibriSpeech, VCTK, and DNS, Pandey and Wang~\cite{pandey2022arn} combined bidirectional LSTMs with multi-head self-attention and Perceptual Contrast Maximization loss in ARN ($6.2$~M params, $+0.31$ PESQ). Liu et al.~\cite{liu2022sinet} trimmed overhead to $3.4$~M params in SI-Net via channel-shuffle attention on TIMIT (PESQ~$2.89$, STOI~$0.845$). Adeel et al.~\cite{adeel2019contextual} switched dynamically between audio-only LSTM and audio-visual CLSTM filtering on Grid and CHiME-3, cutting WER from $41\%$ to $19\%$ at $-9$~dB SNR. Targeting low delay, Rosenbaum et al.~\cite{rosenbaum2025deepfilternet} enhanced DeepFilterNet with ERB-band FIR filtering on DNS and VCTK/DEMAND ($\sim 5$~ms latency), protecting 2--4~kHz formants. On ARM CPUs, Shankar et al.~\cite{shankar2020edgecrnn} built a $<500$K-param magnitude CRNN ($1.2$~MB) on LibriVox/AudioSet achieving PESQ~$2.51$, STOI~$0.91$, and $8$~ms latency on Raspberry Pi~4. Tan et al.~\cite{tan2021dccrn} extended complex mapping to dual-microphone IPD/ILD modeling in DC-CRN ($+3.2$~dB SDR over GCRN), assuming fixed two-mic hardware without monaural fallback or consonant EQ.
+
+\subsection{Multi-Microphone Spatial Beamforming and Psychoacoustics}
+Haeb-Umbach et al.~\cite{haebumbach2025survey} surveyed analytical (MVDR, WPE, LCMV) and hybrid DNN-steered beamformers across CHiME-5/6/7 and LibriCSS, noting $3$--$8$~dB spatial gain for compact arrays and RIR augmentation importance. Ali et al.~\cite{ali2021mvdr} formulated hearing-aid RTF estimation as a QCQP balancing geometric priors and noise covariance ($+3.1$~dB SDR at $RT_{60}=0.7$~s on VCTK/KU-100). Xi et al.~\cite{xi2025grucnn} fused parallel GRU and CNN array branches for diffuse CHiME-3 noise, while Pathrose et al.~\cite{pathrose2023bfdln} cascaded dual-mic delay-and-sum beamforming with a DNN post-filter (Bf-DLN) in motorways ($20$~ms frames). Psychoacoustically, Kocyigit and Senturk~\cite{kocyigit2008classroom} audited classrooms against ANSI~S12.60 and IEC~60268 STI standards, proving excessive noise and reverberation severely mask 2--4~kHz consonants for hearing-impaired listeners.
+
+\subsection{Acoustic Scene Classification and Edge Deployment}
+Abe\ss{}er~\cite{abesser2020review} surveyed seven years of DCASE ASC, documenting $15\%$ cross-device degradation and edge quantization needs. High-capacity classifiers include Pham et al.'s~\cite{pham2020moe} multi-spectrogram (log-Mel/Gammatone/CQT) Mixture-of-Experts ($83.7\%$ DCASE~2019; $91.2\%$ LITIS Rouen), Mu et al.'s~\cite{mu2021tfcnn} HPSS dual-attention TFCNN ($91.3\%$ ESC-50; $89.1\%$ UrbanSound8K), Zeng et al.'s~\cite{zeng2026sresnet} SE-gated SResNet ($+1.5$--$2.1\%$ fusion gain), Mittal et al.'s~\cite{mittal2024stacked} stacked CNN ($88.7\%$ UrbanSound8K), and Shanthakumar et al.'s~\cite{shanthakumar2020esc} CNN-LSTM baseline ($85.4\%$ on 900 clips). For embedded efficiency, Lee et al.~\cite{lee2021dwsresnet} used depthwise-separable blocks and Grad-CAM in DWS-ResNet ($65.3\%$ at $<500$~KB on DCASE Task~1B), Singh et al.~\cite{singh2020e2e} pruned raw-waveform 1D-CNNs to $128$~KB ($60.2\%$), and Shao et al.~\cite{shao2024minisegnet} paired DWSConv with an Event Extraction Block (EEB) in Mini-SegNet ($73.1\%$ INT8 at $0.43$~MB, $\sim 28$~ms on Pi~4). Hardware studies by Goul\~{a}o et al.~\cite{goulao2024edgeasc} (INT8 MobileNetV2-0.35: $71.8\%$ ESC-50, $35$~ms, $0.8$~W on ARM Cortex-A53), Baucas and Spachos~\cite{baucas2024edgeurban} ($83.5\%$/$45$~ms Jetson Nano vs.\ $79.2\%$/$110$~ms Pi~4 on UrbanSound8K), and Raman and Sharma~\cite{raman2023rpi} (5-sensor Pi~4 SPL logging within $\pm 1.5$~dB) confirm edge feasibility, yet all operate standalone without enhancement coupling or cryptographic logging.
+
+\subsection{Acoustic Fingerprinting and Forensic Integrity}
+L\'opez-Garc\'ia~\cite{lopezgarcia2023spectromap} developed SpectroMap, extracting 2-D STFT constellation peak hashes on UrbanSound8K and ESC-10 ($98.2\%$ top-1 retrieval at $20$~dB SNR, $12$~ms/s latency). P\'erez Zarazaga et al.~\cite{perezzarazaga2020wasn} used Pyroomacoustics RIR decay ratios on TIMIT/QUT-NOISE for room localization ($87.3\%$ at $10$~dB SNR), while Al-Ali et al.~\cite{alali2017forensic} fused DWT sub-bands with warped MFCCs and CMVN for noisy forensic speaker verification ($6.8\%$ EER on AFVC). Critically, Zhao et al.~\cite{zhao2016antiforensics} showed splice detectors relying solely on acoustic consistency fall from $95\%$ to $23\%$ accuracy under environment-matching spoofs, motivating tamper-evident cryptographic auditing.
+
+\subsection{Cross-Paper Research Gap Analysis and Proposed Resolution}
+Synthesizing the 28 surveyed studies exposes six cumulative cross-paper gaps that \textit{SANATAN KALKI -- Acoustic Truth} resolves in one unified framework:
+\begin{enumerate}
+    \item \textbf{Discarding Environmental Context} $\rightarrow$ \textit{Path~A Rolling EFM:} Instead of discarding background noise as useless waste, a 2.0~s sliding-window (1.0~s hop) EFM extracts 128-band log-Mel and 40-D MFCC features to classify five real-world scenes (\texttt{TRANSIT}, \texttt{STREET}, \texttt{OFFICE}, \texttt{CAFE\_PUBLIC}, \texttt{QUIET\_INDOOR}) continuously the instant a muted participant speaks.
+    \item \textbf{Static Non-Adaptive Filtering} $\rightarrow$ \textit{Closed-Loop SNR/SPL Steering:} Rather than applying fixed, uniform denoising gains~\cite{tan2020gcrn,shankar2020edgecrnn} that either over-suppress quiet rooms or under-filter urban streets, live EFM scene priors, ambient SPL (dBA), and SNR dynamically steer notch filters and consonant boost gains.
+    \item \textbf{Spatial-Context Siloing and Fixed Mic Coupling} $\rightarrow$ \textit{Hardware-Agnostic Router:} Instead of failing on single-channel hardware or decoupling MVDR from scene sensing~\cite{ali2021mvdr,tan2021dccrn}, \texttt{audio\_router.py} inspects input tensor shapes: 1-ch mics bypass MVDR to prevent singular covariance crashes, while $\ge 2$-ch arrays engage $60^\circ$ forward-cone beamforming.
+    \item \textbf{Forensic Auditing vs.\ Privacy and Concurrency Trade-Off} $\rightarrow$ \textit{Zero-Voice SQLite WAL Ledger:} To resist splicing spoofs~\cite{zhao2016antiforensics} without archiving private speech or deadlocking flat JSON logs under multi-user access, \texttt{ledger.py} enforces runtime \texttt{FORBIDDEN\_FIELDS} rejection and chains per-user HMAC-SHA256 records in concurrent SQLite WAL mode.
+    \item \textbf{Consonant Band Degradation (2--4~kHz)} $\rightarrow$ \textit{Indic-Calibrated EQ, Mask Floor, and Shock Limiter:} To protect retroflexes, aspirates, and hearing safety~\cite{rosenbaum2025deepfilternet,kocyigit2008classroom}, Path~B enforces a CRM spectral floor ($\alpha=0.15$) with 2.0~s overlap-add chunking (eliminating $>5$~s speech muting), $3$~kHz ($Q=1.2$) dynamic peaking EQ, and a $<5$~ms peak limiter ($\le -1.0$~dBFS).
+    \item \textbf{Real-Time Edge Feasibility ($\le 10$~ms)} $\rightarrow$ \textit{Compact INT8 Models:} Depthwise-separable EFM convolutions ($<500$K params)~\cite{shao2024minisegnet,lee2021dwsresnet} and causal DC-CRN pruning with INT8 post-training quantization target $\le 1.5$~MB combined TFLite footprint and $\le 10$~ms frame latency for ARM Cortex-A72 deployment.
+\end{enumerate}
+
+\section{Proposed System Architecture}
+Fig.~\ref{fig:arch} presents the end-to-end Split-Path architecture unifying hardware-agnostic ingestion, Path~A rolling forensics, closed-loop context steering, Path~B causal enhancement, and the WebRTC interface.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.96\textwidth]{fig_architecture}
+    \caption{End-to-end Split-Path hardware-agnostic architecture of \textit{SANATAN KALKI -- Acoustic Truth}, coupling a rolling 2.0~s Environmental Forensic Module (Path~A) and concurrent zero-voice SQLite WAL audit ledger with a closed-loop causal Adaptive Audio Enhancement Module (Path~B) and real-time WebRTC interface.}
+    \label{fig:arch}
+\end{figure*}
+
+\subsection{Hardware-Agnostic Ingestion and Dynamic Channel Router}
+Audio from WebRTC streams or files is standardized to $16$~kHz PCM and peak-normalized to $-3.0$~dBFS. Offline calibration mixes LibriSpeech (\texttt{dev-clean}) and SPRINGLab IndicTTS-Hindi with mapped ESC-50 scenes and \texttt{QUIET\_INDOOR} room-tone anchors via Pyroomacoustics Shoebox RIRs ($RT_{60} \in [0.25, 0.65]$~s, $-5$ to $+20$~dB SNR). At runtime, a 25~ms/10~ms Hann STFT and polyphase-resampled 2.0~s rolling buffer ($1.0$~s hop) feed the Dynamic Channel Router: 1-ch inputs bypass MVDR covariance inversion, whereas 2-to-4 ch arrays ($r=42.5$~mm) activate spatial beamforming.
+
+\subsection{Path~A: Rolling EFM and Concurrent Zero-Voice Audit Ledger}
+On each 2.0~s window, the Feature Extractor computes 128-band log-Mel spectrograms and 40-D MFCCs with CMVN and quantile noise tracking, feeding a $<500$K-parameter DWS-CNN with SE attention and a multi-dilation EEB ($1, 2, 4$) to classify five acoustic scenes. Concurrently, an STE/SFM Energy VAD tracks ambient SPL, live SNR, and a 60~s rolling VAR distinguishing \textit{Passive Presence} ($\mathrm{VAR}<5\%$ in high noise) from \textit{Active Participation}. Guarded by \texttt{FORBIDDEN\_FIELDS} zero-voice checks, metadata rows are signed via HMAC-SHA256 and linked by per-user \texttt{previous\_hash} pointers in a concurrent SQLite WAL ledger (\texttt{audit\_ledger.db}).
+
+\subsection{Closed-Loop Context Router and Path~B: Causal AAM Cascade}
+Path~A scene priors, SPL, and SNR continuously steer Path~B's five causal stages targeting $\le 10$~ms latency:
+\begin{enumerate}
+    \item \textbf{Conditional $60^\circ$ MVDR Beamformer:} Computes circular-array steering vectors $\mathbf{a}(f)$ ($\theta_0=0^\circ$) and distortionless weights $\mathbf{w}(f) = \mathbf{\Phi}_n^{-1}(f)\mathbf{a}(f) / (\mathbf{a}^H(f)\mathbf{\Phi}_n^{-1}(f)\mathbf{a}(f))$ when $\ge 2$ channels are active.
+    \item \textbf{Causal DC-CRN:} Predicts Complex Ratio Masks using 2.0~s overlap-add chunking (50\% overlap) and a strict spectral floor $|\hat{M}(t,f)| = \max(|M(t,f)|, \alpha)$ ($\alpha=0.15$) to eliminate $>5$~s speech muting, compressed via pruning and INT8 PTQ ($\le 1.5$~MB target).
+    \item \textbf{Dynamic Spectral Notcher:} Tracks persistent narrowband spectral spikes and synthesizes high-$Q$ ($Q \ge 8$--$20$) biquad notch filters against hums, rail screeches, and alert tones.
+    \item \textbf{Dynamic 2--4~kHz Consonant Peaking EQ:} Applies a biquad peaking filter ($f_c = 3.0$~kHz, $Q=1.2$) delivering $+2.5$~dB in quiet rooms and scaling from $+3.0$ to $+9.0$~dB above $65$~dBA to preserve Indic/English consonants.
+    \item \textbf{Acoustic Shock Peak Limiter:} Clamps sudden blasts via $<5$~ms lookahead attack ($60$~ms release) and soft $\tanh$ saturation to $\le -1.0$ to $-1.5$~dBFS.
+\end{enumerate}
+
+\subsection{Real-Time WebRTC Dashboard and Audit Console}
+The dark-theme Streamlit + WebRTC interface (\texttt{app.py}) supports static file uploads and live \texttt{SENDONLY} browser microphone streaming with $1.0$~s fragment telemetry updates, A/B playback, dual 2--4~kHz spectrograms, per-user SQLite filtering, and an interactive SQL tamper-verification console.
+
+\section{Conclusion}
+\textit{SANATAN KALKI -- Acoustic Truth} unifies 1-to-4 channel hardware-agnostic routing, 2.0~s rolling forensic classification, concurrent zero-voice HMAC-SHA256 SQLite WAL auditing, and a 5-stage causal enhancement cascade calibrated for 2--4~kHz Indic and English consonant clarity within a sub-10~ms INT8 edge budget. With the software pipeline and WebRTC dashboard prototyped on workstation emulation, future work will cross-compile the quantized engine to C++20/PortAudio on physical Raspberry Pi~4 and ReSpeaker 4-Mic HAT hardware, expand regional Indian language coverage, and conduct full empirical benchmarking across PESQ-WB, STOI, macro-F1, and ARM hardware latency.
+
+\section*{Acknowledgment}
+The authors thank the Department of Artificial Intelligence and Machine Learning, Vishwakarma Institute of Technology, Pune, for providing the research infrastructure and academic support for this work.
+
+\begin{thebibliography}{28}
+
+\bibitem{tan2020gcrn}
+K.~Tan and D.~Wang, ``Learning complex spectral mapping with gated convolutional recurrent networks for monaural speech enhancement,'' \emph{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol.~28, pp.~380--390, 2020.
+
+\bibitem{pandey2022arn}
+A.~Pandey and D.~Wang, ``Self-attending RNN for speech enhancement to improve cross-corpus generalization,'' \emph{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol.~30, pp.~1374--1385, Mar. 2022.
+
+\bibitem{adeel2019contextual}
+A.~Adeel, M.~Gogate, and A.~Hussain, ``Contextual deep learning-based audio-visual switching for speech enhancement in real noisy environments,'' \emph{Inf. Fusion}, vol.~59, pp.~163--170, Aug. 2019.
+
+\bibitem{liu2022sinet}
+G.~Liu, X.~Li, C.~Zheng, and X.~Li, ``SI-Net: Speech enhancement using separation and interaction of spectral information,'' \emph{Digit. Signal Process.}, vol.~122, Art.~no.~103376, Mar. 2022.
+
+\bibitem{haebumbach2025survey}
+R.~Haeb-Umbach \emph{et~al.}, ``Signal processing and machine learning for microphone arrays: A comprehensive survey,'' \emph{arXiv preprint}, Jan. 2025.
+
+\bibitem{ali2021mvdr}
+R.~Ali, T.~van Waterschoot, and M.~Moonen, ``An integrated approach to MVDR beamforming and noise reduction for hearing aid applications,'' \emph{EURASIP J. Audio, Speech, Music Process.}, Feb. 2021.
+
+\bibitem{lopezgarcia2023spectromap}
+J.~L\'opez-Garc\'ia, ``SpectroMap: Peak detection algorithm for audio fingerprinting,'' \emph{arXiv preprint}, Sep. 2022 / May 2023.
+
+\bibitem{shao2024minisegnet}
+W.~Shao, Y.~Ma, H.~Ma, and Y.~Zhang, ``Acoustic scene classification based on a lightweight deep learning model using an event extraction block,'' \emph{EURASIP J. Audio, Speech, Music Process.}, Jan. 2024.
+
+\bibitem{mu2021tfcnn}
+W.~Mu, B.~Yin, X.~Huang, J.~Xu, and Z.~Du, ``Environmental sound classification with a dual temporal--frequency attention CNN and harmonic--percussive source separation,'' \emph{Sci. Rep.}, vol.~11, Nov. 2021.
+
+\bibitem{abesser2020review}
+J.~Abe\ss{}er, ``A review of deep learning based methods for acoustic scene classification,'' \emph{Appl. Sci.}, vol.~10, no.~6, Art.~no.~2020, Mar. 2020.
+
+\bibitem{pham2020moe}
+L.~Pham, H.~Phan, T.~Nguyen, R.~Palaniappan, A.~Mertins, and I.~McLoughlin, ``Acoustic scene classification with multi-spectrogram encoders and mixture of experts decoder,'' \emph{IEEE/ACM Trans. Audio, Speech, Lang. Process. / arXiv}, Feb. 2020.
+
+\bibitem{lee2021dwsresnet}
+S.~Lee, H.~Lim, and K.~Kwak, ``A CNN-based acoustic scene classification system using depthwise-separable convolutions,'' \emph{Electronics}, vol.~10, no.~4, Feb. 2021.
+
+\bibitem{zeng2026sresnet}
+Z.~Zeng, Y.~Zhou, and W.~Cai, ``Environmental sound classification based on SResNet with non-linear feature fusion,'' \emph{EURASIP J. Adv. Signal Process.}, Mar. 2026.
+
+\bibitem{goulao2024edgeasc}
+M.~Goul\~{a}o, L.~Bandeira, B.~Martins, and A.~L.~Oliveira, ``Environmental sound classification on the edge: Performance evaluation of lightweight models on embedded platforms,'' \emph{Discov. Appl. Sci.}, Mar. 2024.
+
+\bibitem{singh2020e2e}
+A.~Singh, P.~Devalraju, and P.~Rajan, ``Low complexity end-to-end system for acoustic scene classification,'' \emph{DCASE 2020 Tech. Rep.}, Jun. 2020.
+
+\bibitem{rosenbaum2025deepfilternet}
+T.~Rosenbaum, O.~Winebrand, I.~Cohen, and M.~Cohen, ``Dereverberation and noise reduction with DeepFilterNet for enhanced speech quality,'' \emph{Sensors}, vol.~25, Jan. 2025.
+
+\bibitem{shankar2020edgecrnn}
+N.~Shankar, G.~S.~Bhat, and I.~M.~S.~Panahi, ``Real-time speech enhancement on edge devices using a convolutional recurrent neural network,'' in \emph{Proc. Interspeech}, Oct. 2020.
+
+\bibitem{tan2021dccrn}
+K.~Tan, X.~Zhang, and D.~Wang, ``Real-time speech enhancement using a dual-microphone deep complex convolutional recurrent network,'' \emph{IEEE/ACM Trans. Audio, Speech, Lang. Process.}, vol.~29, pp.~1765--1776, May 2021.
+
+\bibitem{xi2025grucnn}
+Y.~Xi, J.~Xu, X.~Zhang, L.~Xie, and Z.~Zhao, ``Speech enhancement with parallel GRU-CNN architecture for microphone arrays,'' \emph{Electronics}, vol.~14, Feb. 2025.
+
+\bibitem{pathrose2023bfdln}
+A.~Pathrose, M.~Ismail, and S.~Mohan, ``Beamforming-based deep learning network for speech enhancement in in-car environments,'' \emph{Int. J. Electr. Comput. Eng. Syst.}, vol.~14, Sep. 2023.
+
+\bibitem{perezzarazaga2020wasn}
+P.~P\'erez~Zarazaga, T.~B\"ackstr\"om, and S.~Sigg, ``Acoustic fingerprints for wireless acoustic sensor network self-localization,'' \emph{IEEE Access}, vol.~8, Sep. 2020.
+
+\bibitem{raman2023rpi}
+R.~Raman and S.~Sharma, ``Real-time environmental noise management and control using Raspberry Pi and acoustic sensors,'' in \emph{Proc. IEEE ICSSAS}, Oct. 2023.
+
+\bibitem{alali2017forensic}
+A.~K.~Al-Ali, D.~Dean, B.~Senadji, V.~Chandran, and G.~R.~Naik, ``Enhanced forensic speaker verification using a combination of DWT and MFCC feature warping in the presence of noise and reverberation,'' \emph{IEEE Access}, vol.~5, Jul. 2017.
+
+\bibitem{zhao2016antiforensics}
+H.~Zhao, Y.~Chen, R.~Wang, and H.~Malik, ``Anti-forensics of environmental audio splicing detection using acoustic environment fingerprints,'' \emph{IEEE Trans. Inf. Forensics Security}, vol.~11, Jul. 2016.
+
+\bibitem{baucas2024edgeurban}
+M.~J.~Baucas and P.~Spachos, ``Edge-based data sensing and processing platform for urban noise classification,'' \emph{IEEE Sensors Lett.}, vol.~8, May 2024.
+
+\bibitem{shanthakumar2020esc}
+V.~Shanthakumar, R.~Shakila, P.~Pathirana, and M.~Ekanayake, ``Environmental sound classification using deep learning,'' in \emph{Uva Wellassa Univ. Res. Sessions}, 2020.
+
+\bibitem{mittal2024stacked}
+A.~Mittal, D.~Patel, and M.~Rahevar, ``Elevating environmental sound classification with stacked convolutional neural networks,'' in \emph{Proc. IEEE CVMI}, Oct. 2024.
+
+\bibitem{kocyigit2008classroom}
+F.~Kocyigit and Z.~Senturk, ``Classroom acoustics requirements and retrofitting for hearing-impaired students,'' in \emph{Proc. Acoustics'08 Paris}, Jun. 2008.
+
+\end{thebibliography}
+
+\end{document}

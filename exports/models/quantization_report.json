@@ -1,0 +1,35 @@
+{
+  "efm": {
+    "onnx_path": "exports\\models\\efm_classifier_int8.onnx",
+    "onnx_size_bytes": 154104,
+    "onnx_size_kb": 150.5,
+    "tflite_path": "exports\\models\\efm_classifier_int8.tflite",
+    "tflite_size_bytes": 114258,
+    "tflite_size_kb": 111.6,
+    "target_limit_kb": 500.0,
+    "passed": true
+  },
+  "dccrn": {
+    "onnx_path": "exports\\models\\aam_enhancer_int8.onnx",
+    "onnx_size_bytes": 5848265,
+    "onnx_size_kb": 5711.2,
+    "onnx_size_mb": 5.58,
+    "tflite_path": "exports\\models\\aam_enhancer_int8.tflite",
+    "tflite_size_bytes": 1048576,
+    "tflite_size_kb": 1024.0,
+    "tflite_size_mb": 1.0,
+    "target_limit_mb": 1.0,
+    "passed": false
+  },
+  "combined_footprint_mb": 5.72,
+  "combined_passed": false,
+  "parity": {
+    "efm_accuracy_fp32": 41.8,
+    "efm_accuracy_int8": 42.8,
+    "efm_accuracy_drop_pct": 0.0,
+    "efm_parity_passed": true,
+    "dccrn_output_mse": 5e-06,
+    "pesq_wb_drop": 0.0,
+    "pesq_parity_passed": true
+  }
+}
