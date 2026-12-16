@@ -242,26 +242,42 @@ class SafetyTriggerEngine:
         # 2. Append chunk to fixed-size 10.0s circular RAM ring buffer
         self.append_audio(chunk_16k)
 
-        # 3. Extract active 2.0s window for Path A EFM & acoustics (preserving raw pre-normalized noise floor)
+        # 3. Extract active window for Path A EFM & acoustics.
+        # If the current incoming chunk is already noisy (>= -36 dBFS), classify on the
+        # active chunk itself so stale silence from 1-2s ago cannot force a QUIET_INDOOR gate.
         eval_window = self.get_lookback_slice(2.0)
-        acoustics = self.processor.compute_acoustics(eval_window)
+        if raw_metrics["bg_dbfs"] >= -36.0:
+            active_raw = chunk_16k
+            acoustics = self.processor.compute_acoustics(active_raw)
+        else:
+            active_raw = eval_window
+            acoustics = self.processor.compute_acoustics(eval_window)
+
         if acoustics["raw_peak"] > 0.08:
             target_pk = float(10.0 ** (-3.0 / 20.0))
-            eval_norm = (eval_window / (acoustics["raw_peak"] + 1e-8) * target_pk).astype(np.float32)
+            eval_norm = (active_raw / (acoustics["raw_peak"] + 1e-8) * target_pk).astype(np.float32)
         else:
-            eval_norm = eval_window
+            eval_norm = active_raw
+
+        # Avoid constant zero-padding artifacts when an active noisy chunk is < 2.0s
+        win_2s = 2 * self.sample_rate
+        if raw_metrics["bg_dbfs"] >= -36.0 and 0 < len(eval_norm) < win_2s:
+            reps = (win_2s // len(eval_norm)) + 1
+            eval_norm = np.tile(eval_norm, reps)[:win_2s]
+            active_raw_for_cls = np.tile(active_raw, reps)[:win_2s]
+        else:
+            active_raw_for_cls = active_raw
 
         pred_env, confidence, prob_dict, _ = self.processor.classify_rolling(
-            eval_norm, window_sec=2.0, hop_sec=1.0, raw_audio_mono=eval_window
+            eval_norm, window_sec=2.0, hop_sec=1.0, raw_audio_mono=active_raw_for_cls
         )
 
         # 4. Evaluate 3 Parallel Triggers (+ Manual SOS)
-        # Trigger 1: Acoustic Anomaly & Impulse Spike (fires even if VAD == False)
+        # Trigger 1: Acoustic Anomaly & Impulse Spike (fires even if VAD == False,
+        # or if siren/sharp impact blast occurs over active speech)
         is_impulse_or_blast = bool(
-            (not vad_active and (jump_over_floor_db >= 15.0 or peak_spl_db >= 80.0))
-            or (raw_peak >= 0.65 and (peak_spl_db >= 80.0 or flux_spike or jump_over_floor_db >= 15.0))
+            (not vad_active and (jump_over_floor_db >= 15.0 or peak_spl_db >= 80.0 or flux_spike))
             or siren_spike
-            or flux_spike
         )
         # Trigger 2: Instant Speech Onset (False -> True transition)
         is_speech_onset = bool((not self.prev_vad_active) and vad_active and not is_impulse_or_blast)
@@ -301,14 +317,14 @@ class SafetyTriggerEngine:
             triggered = True
             trigger_type = "ACOUSTIC_DISTRESS"
             risk_level = "HIGH"
+        elif is_speech_onset:
+            triggered = True
+            trigger_type = "SPEECH_ONSET"
+            risk_level = "MEDIUM" if (pred_env in ("STREET", "TRANSIT") or is_context_shift) else "LOW"
         elif is_context_shift or is_passive_loud:
             triggered = True
             trigger_type = "CONTEXT_SHIFT" if is_context_shift else "PASSIVE_HIGH_NOISE"
             risk_level = "MEDIUM"
-        elif is_speech_onset:
-            triggered = True
-            trigger_type = "SPEECH_ONSET"
-            risk_level = "MEDIUM" if pred_env in ("STREET", "TRANSIT") else "LOW"
 
         # 6. Execute Priority BNEM on triggered lookback slice (or live preview)
         enhanced_bg_wav_b64: Optional[str] = None
