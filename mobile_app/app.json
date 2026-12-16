@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "SANATAN KALKI - Acoustic Truth",
+    "slug": "acoustic-truth",
+    "version": "3.2.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0F19",
+    "splash": {
+      "backgroundColor": "#0B0F19"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Acoustic Truth uses the microphone in a transient RAM ring buffer to classify ambient safety contexts and isolate background surroundings without saving raw voice.",
+        "NSLocationWhenInUseUsageDescription": "Acoustic Truth attaches GPS coordinates to tamper-evident safety incident logs.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Acoustic Truth monitors location displacement for context-shift safety triggers."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0F19",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow SANATAN KALKI Acoustic Truth to monitor microphone audio for real-time forensic background isolation and safety triggers."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow SANATAN KALKI Acoustic Truth to attach GPS coordinates to safety audit records."
+        }
+      ]
+    ]
+  }
+}
