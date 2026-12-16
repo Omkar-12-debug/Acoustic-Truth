@@ -13,3 +13,8 @@ pesq
 pystoi
 pytest
 datasets
+fastapi
+uvicorn[standard]
+python-multipart
+websockets
+httpx

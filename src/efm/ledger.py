@@ -18,7 +18,11 @@ class ZeroVoiceAuditLedger:
     entries sequentially via a cryptographic hash chain.
     """
 
-    FORBIDDEN_FIELDS = {"audio", "raw_audio", "waveform", "samples", "spectrogram", "mel", "mfcc", "pcm"}
+    FORBIDDEN_FIELDS = {
+        "audio", "raw_audio", "waveform", "samples", "spectrogram",
+        "mel", "mfcc", "pcm", "pcm_bytes", "audio_b64", "raw_audio_b64",
+        "raw_snippet_wav_b64", "enhanced_background_wav_b64"
+    }
 
     def __init__(
         self,
@@ -241,15 +245,29 @@ class SQLiteAuditLedger:
                     ambient_spl_db REAL NOT NULL,
                     snr_db REAL NOT NULL,
                     vocal_activity_ratio REAL DEFAULT 0.0,
+                    latitude REAL DEFAULT NULL,
+                    longitude REAL DEFAULT NULL,
+                    location_accuracy_m REAL DEFAULT NULL,
+                    trigger_type TEXT DEFAULT 'PERIODIC',
+                    risk_level TEXT DEFAULT 'LOW',
                     status_flag TEXT NOT NULL,
                     previous_hash TEXT NOT NULL,
                     hmac_signature TEXT NOT NULL
                 )
             """)
-            # Safe schema migration for existing SQLite databases missing vocal_activity_ratio
+            # Safe schema migrations for existing SQLite databases
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(forensic_logs)").fetchall()]
-            if "vocal_activity_ratio" not in cols:
-                conn.execute("ALTER TABLE forensic_logs ADD COLUMN vocal_activity_ratio REAL DEFAULT 0.0;")
+            migrations = [
+                ("vocal_activity_ratio", "ALTER TABLE forensic_logs ADD COLUMN vocal_activity_ratio REAL DEFAULT 0.0;"),
+                ("latitude", "ALTER TABLE forensic_logs ADD COLUMN latitude REAL DEFAULT NULL;"),
+                ("longitude", "ALTER TABLE forensic_logs ADD COLUMN longitude REAL DEFAULT NULL;"),
+                ("location_accuracy_m", "ALTER TABLE forensic_logs ADD COLUMN location_accuracy_m REAL DEFAULT NULL;"),
+                ("trigger_type", "ALTER TABLE forensic_logs ADD COLUMN trigger_type TEXT DEFAULT 'PERIODIC';"),
+                ("risk_level", "ALTER TABLE forensic_logs ADD COLUMN risk_level TEXT DEFAULT 'LOW';"),
+            ]
+            for col_name, ddl in migrations:
+                if col_name not in cols:
+                    conn.execute(ddl)
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_user_id ON forensic_logs(user_id)
             """)
@@ -275,18 +293,32 @@ class SQLiteAuditLedger:
 
     def _resolve_canonical_record(self, record_dict: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         """
-        Validates HMAC signature against current schema, with backward compatibility
-        for historical rows created prior to the vocal_activity_ratio column migration.
+        Validates HMAC signature against current schema (including GPS, trigger_type, risk_level),
+        with backward compatibility ONLY for untouched historical rows created prior to schema migrations.
         """
         sig = record_dict.get("hmac_signature")
         if not sig:
             return False, record_dict
         if hmac.compare_digest(sig, self._compute_hmac(record_dict)):
             return True, record_dict
-        if "vocal_activity_ratio" in record_dict and float(record_dict.get("vocal_activity_ratio") or 0.0) == 0.0:
-            legacy_dict = {k: v for k, v in record_dict.items() if k != "vocal_activity_ratio"}
-            if hmac.compare_digest(sig, self._compute_hmac(legacy_dict)):
-                return True, legacy_dict
+
+        # Legacy v2 backward compatibility (pre-GPS/trigger columns, all 5 equal legacy defaults)
+        is_legacy_v3_defaults = (
+            record_dict.get("latitude") is None
+            and record_dict.get("longitude") is None
+            and record_dict.get("location_accuracy_m") is None
+            and record_dict.get("trigger_type", "PERIODIC") == "PERIODIC"
+            and record_dict.get("risk_level", "LOW") == "LOW"
+        )
+        if is_legacy_v3_defaults:
+            v2_keys = ("latitude", "longitude", "location_accuracy_m", "trigger_type", "risk_level")
+            v2_dict = {k: v for k, v in record_dict.items() if k not in v2_keys}
+            if hmac.compare_digest(sig, self._compute_hmac(v2_dict)):
+                return True, v2_dict
+            if "vocal_activity_ratio" in v2_dict and float(v2_dict.get("vocal_activity_ratio") or 0.0) == 0.0:
+                v1_dict = {k: v for k, v in v2_dict.items() if k != "vocal_activity_ratio"}
+                if hmac.compare_digest(sig, self._compute_hmac(v1_dict)):
+                    return True, v1_dict
         return False, record_dict
 
     def _get_last_hash_for_user(self, conn, user_id: str) -> str:
@@ -306,6 +338,11 @@ class SQLiteAuditLedger:
         """Converts a sqlite3.Row to a dict with proper types."""
         keys = row.keys()
         raw_var = row["vocal_activity_ratio"] if "vocal_activity_ratio" in keys else 0.0
+        raw_lat = row["latitude"] if "latitude" in keys else None
+        raw_lon = row["longitude"] if "longitude" in keys else None
+        raw_acc = row["location_accuracy_m"] if "location_accuracy_m" in keys else None
+        raw_trig = row["trigger_type"] if "trigger_type" in keys else "PERIODIC"
+        raw_risk = row["risk_level"] if "risk_level" in keys else "LOW"
         return {
             "id": row["id"],
             "user_id": row["user_id"],
@@ -315,6 +352,11 @@ class SQLiteAuditLedger:
             "ambient_spl_db": row["ambient_spl_db"],
             "snr_db": row["snr_db"],
             "vocal_activity_ratio": float(raw_var) if raw_var is not None else 0.0,
+            "latitude": float(raw_lat) if raw_lat is not None else None,
+            "longitude": float(raw_lon) if raw_lon is not None else None,
+            "location_accuracy_m": float(raw_acc) if raw_acc is not None else None,
+            "trigger_type": raw_trig or "PERIODIC",
+            "risk_level": raw_risk or "LOW",
             "status_flag": row["status_flag"],
             "previous_hash": row["previous_hash"],
             "hmac_signature": row["hmac_signature"]
@@ -329,6 +371,11 @@ class SQLiteAuditLedger:
         snr_db: float = 20.0,
         status_flag: str = "VOICE_NOTE_ENHANCED",
         vocal_activity_ratio: float = 0.0,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_accuracy_m: Optional[float] = None,
+        trigger_type: str = "PERIODIC",
+        risk_level: str = "LOW",
         timestamp: Optional[str] = None,
         **extra_fields
     ) -> Dict[str, Any]:
@@ -346,6 +393,10 @@ class SQLiteAuditLedger:
         if timestamp is None:
             timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+        lat_val = (round(float(latitude), 6) + 0.0) if latitude is not None else None
+        lon_val = (round(float(longitude), 6) + 0.0) if longitude is not None else None
+        acc_val = (round(float(location_accuracy_m), 2) + 0.0) if location_accuracy_m is not None else None
+
         with self._lock:
             conn = self._get_connection()
             try:
@@ -355,10 +406,15 @@ class SQLiteAuditLedger:
                     "user_id": user_id,
                     "timestamp": timestamp,
                     "environment": environment,
-                    "confidence": round(float(confidence), 3),
-                    "ambient_spl_db": round(float(ambient_spl_db), 1),
-                    "snr_db": round(float(snr_db), 1),
-                    "vocal_activity_ratio": round(float(vocal_activity_ratio or 0.0), 3),
+                    "confidence": round(float(confidence), 3) + 0.0,
+                    "ambient_spl_db": round(float(ambient_spl_db), 1) + 0.0,
+                    "snr_db": round(float(snr_db), 1) + 0.0,
+                    "vocal_activity_ratio": round(float(vocal_activity_ratio or 0.0), 3) + 0.0,
+                    "latitude": lat_val,
+                    "longitude": lon_val,
+                    "location_accuracy_m": acc_val,
+                    "trigger_type": str(trigger_type or "PERIODIC"),
+                    "risk_level": str(risk_level or "LOW"),
                     "status_flag": status_flag,
                     "previous_hash": prev_hash
                 }
@@ -369,12 +425,14 @@ class SQLiteAuditLedger:
                 conn.execute(
                     """INSERT INTO forensic_logs
                        (user_id, timestamp, environment, confidence, ambient_spl_db, snr_db,
-                        vocal_activity_ratio, status_flag, previous_hash, hmac_signature)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        vocal_activity_ratio, latitude, longitude, location_accuracy_m,
+                        trigger_type, risk_level, status_flag, previous_hash, hmac_signature)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (entry["user_id"], entry["timestamp"], entry["environment"],
                      entry["confidence"], entry["ambient_spl_db"], entry["snr_db"],
-                     entry["vocal_activity_ratio"], entry["status_flag"],
-                     entry["previous_hash"], entry["hmac_signature"])
+                     entry["vocal_activity_ratio"], entry["latitude"], entry["longitude"],
+                     entry["location_accuracy_m"], entry["trigger_type"], entry["risk_level"],
+                     entry["status_flag"], entry["previous_hash"], entry["hmac_signature"])
                 )
                 conn.commit()
 
