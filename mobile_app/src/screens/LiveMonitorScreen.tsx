@@ -53,8 +53,12 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   }>({ lat: null, lon: null, acc: null, ts: '--:--:--' });
 
   const isProtectingRef = useRef(false);
+  const isCapturingRef = useRef(false);
+  const activeSessionRef = useRef(0);
   const pendingSosRef = useRef(false);
   const loopActiveRef = useRef(false);
+  const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sleepResolveRef = useRef<(() => void) | null>(null);
   const settingsRef = useRef(settings);
   const gpsRef = useRef(gps);
   const shakeTimestampsRef = useRef<number[]>([]);
@@ -121,90 +125,171 @@ export const LiveMonitorScreen: React.FC<Props> = ({
     }
   }, []);
 
-  // Capture one short snippet and dispatch to FastAPI (used for rolling loop & immediate SOS)
-  const captureAndSendSnippet = useCallback(
-    async (durationMs: number, forceSos: boolean) => {
-      setCaptureStage('RECORDING');
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      await new Promise((resolve) => setTimeout(resolve, durationMs));
-      await recorder.stop();
+  const cancelPendingSleep = useCallback(() => {
+    if (sleepTimerRef.current) {
+      clearTimeout(sleepTimerRef.current);
+      sleepTimerRef.current = null;
+    }
+    if (sleepResolveRef.current) {
+      const res = sleepResolveRef.current;
+      sleepResolveRef.current = null;
+      res();
+    }
+  }, []);
 
-      const uri = recorder.uri;
-      if (!uri) {
-        setCaptureStage('IDLE');
-        throw new Error('Microphone produced no recording URI. Verify Expo Go audio permissions.');
-      }
-
-      let audioB64 = '';
-      const tempFile = new File(uri);
-      try {
-        audioB64 = await tempFile.base64();
-      } finally {
-        try {
-          if (tempFile.exists) {
-            tempFile.delete();
-          }
-        } catch {
-          // Non-fatal temp cache cleanup
-        }
-      }
-
-      if (!audioB64) {
-        setCaptureStage('IDLE');
-        throw new Error('Captured audio buffer is empty. Check microphone access on device.');
-      }
-
-      setCaptureStage('UPLOADING');
-      const curGps = await updateCurrentGps();
-      const s = settingsRef.current;
-      const filename = uri.split('/').pop() || 'chunk.m4a';
-      const res = await analyzeAudioChunk(s.serverUrl, {
-        audio_b64: audioB64,
-        filename,
-        sample_rate: 44100,
-        user_id: s.userId,
-        latitude: curGps.lat,
-        longitude: curGps.lon,
-        location_accuracy_m: curGps.acc,
-        force_sos: forceSos,
-        ambient_gain_db: s.ambientGainDb,
-        speech_suppression: s.speechSuppression,
-        always_enhance_bg: true,
-      });
-      setChunksSent((count) => count + 1);
-      setConnected(true);
-      setStatusError(null);
-      setCaptureStage('IDLE');
-      onAnalysisResult(res);
-    },
-    [onAnalysisResult, recorder, updateCurrentGps]
+  const waitMs = useCallback(
+    (ms: number) =>
+      new Promise<void>((resolve) => {
+        cancelPendingSleep();
+        sleepResolveRef.current = resolve;
+        sleepTimerRef.current = setTimeout(() => {
+          sleepTimerRef.current = null;
+          sleepResolveRef.current = null;
+          resolve();
+        }, ms);
+      }),
+    [cancelPendingSleep]
   );
 
-  const runRollingLoop = useCallback(async () => {
-    if (loopActiveRef.current) return;
-    loopActiveRef.current = true;
+  // Always reset native MediaRecorder if it is prepared, paused, or actively recording
+  const ensureRecorderClean = useCallback(async () => {
     try {
-      while (isProtectingRef.current) {
-        const sosNow = pendingSosRef.current;
-        pendingSosRef.current = false;
-        try {
-          await captureAndSendSnippet(2000, sosNow);
-        } catch (err) {
-          setCaptureStage('IDLE');
-          const msg = err instanceof Error ? err.message : 'Chunk upload error';
-          setStatusError(msg);
-          // Back off briefly on failure so UI stays responsive
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
+      const st = recorder.getStatus();
+      if (st.isRecording || st.canRecord || recorder.isRecording) {
+        await recorder.stop();
       }
-    } finally {
-      loopActiveRef.current = false;
-      setCaptureStage('IDLE');
+    } catch {
+      // Ignore native stop errors when recorder is already released
     }
-  }, [captureAndSendSnippet]);
+  }, [recorder]);
+
+  // Capture one short snippet and dispatch to FastAPI (strictly serialized via isCapturingRef)
+  const captureAndSendSnippet = useCallback(
+    async (durationMs: number, forceSos: boolean, sessionId: number | null = null) => {
+      if (isCapturingRef.current) {
+        return;
+      }
+      isCapturingRef.current = true;
+      let uri: string | null = null;
+      let audioB64 = '';
+
+      try {
+        setCaptureStage('RECORDING');
+        await ensureRecorderClean();
+
+        if (sessionId !== null && (!isProtectingRef.current || activeSessionRef.current !== sessionId)) {
+          return;
+        }
+
+        await recorder.prepareToRecordAsync();
+
+        if (sessionId !== null && (!isProtectingRef.current || activeSessionRef.current !== sessionId)) {
+          await ensureRecorderClean();
+          return;
+        }
+
+        recorder.record();
+        await waitMs(durationMs);
+
+        try {
+          await recorder.stop();
+        } catch {
+          await ensureRecorderClean();
+        }
+
+        uri = recorder.uri;
+        if (!uri) {
+          throw new Error('Microphone produced no recording URI. Verify Expo Go audio permissions.');
+        }
+
+        const tempFile = new File(uri);
+        try {
+          audioB64 = await tempFile.base64();
+        } finally {
+          try {
+            if (tempFile.exists) {
+              tempFile.delete();
+            }
+          } catch {
+            // Non-fatal temp cache cleanup
+          }
+        }
+
+        if (!audioB64) {
+          throw new Error('Captured audio buffer is empty. Check microphone access on device.');
+        }
+
+        if (
+          !forceSos &&
+          sessionId !== null &&
+          (!isProtectingRef.current || activeSessionRef.current !== sessionId)
+        ) {
+          return;
+        }
+
+        // Upload only AFTER AudioRecorder has stopped cleanly and temp file has been wiped
+        setCaptureStage('UPLOADING');
+        const curGps = await updateCurrentGps();
+        const s = settingsRef.current;
+        const filename = uri.split('/').pop() || 'chunk.m4a';
+        const res = await analyzeAudioChunk(s.serverUrl, {
+          audio_b64: audioB64,
+          filename,
+          sample_rate: 44100,
+          user_id: s.userId,
+          latitude: curGps.lat,
+          longitude: curGps.lon,
+          location_accuracy_m: curGps.acc,
+          force_sos: forceSos,
+          ambient_gain_db: s.ambientGainDb,
+          speech_suppression: s.speechSuppression,
+          always_enhance_bg: true,
+        });
+        setChunksSent((count) => count + 1);
+        setConnected(true);
+        setStatusError(null);
+        onAnalysisResult(res);
+      } finally {
+        await ensureRecorderClean();
+        isCapturingRef.current = false;
+        setCaptureStage('IDLE');
+      }
+    },
+    [ensureRecorderClean, onAnalysisResult, recorder, updateCurrentGps, waitMs]
+  );
+
+  const runRollingLoop = useCallback(
+    async (sessionId: number) => {
+      if (loopActiveRef.current) return;
+      loopActiveRef.current = true;
+      try {
+        while (isProtectingRef.current && activeSessionRef.current === sessionId) {
+          if (isCapturingRef.current) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            continue;
+          }
+          const sosNow = pendingSosRef.current;
+          pendingSosRef.current = false;
+          try {
+            await captureAndSendSnippet(2000, sosNow, sessionId);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Chunk upload error';
+            setStatusError(msg);
+            if (isProtectingRef.current && activeSessionRef.current === sessionId) {
+              await waitMs(1000);
+            }
+          }
+        }
+      } finally {
+        loopActiveRef.current = false;
+        setCaptureStage('IDLE');
+      }
+    },
+    [captureAndSendSnippet, waitMs]
+  );
 
   const startProtection = useCallback(async () => {
+    if (isProtectingRef.current) return;
     setStatusError(null);
     const micPerm = await requestRecordingPermissionsAsync();
     if (!micPerm.granted) {
@@ -226,29 +311,41 @@ export const LiveMonitorScreen: React.FC<Props> = ({
       );
       return;
     }
+    await ensureRecorderClean();
+    const sessionId = activeSessionRef.current + 1;
+    activeSessionRef.current = sessionId;
     setChunksSent(0);
     isProtectingRef.current = true;
     setIsProtecting(true);
-    runRollingLoop();
-  }, [runRollingLoop, updateCurrentGps]);
+    runRollingLoop(sessionId);
+  }, [ensureRecorderClean, runRollingLoop, updateCurrentGps]);
 
   const stopProtection = useCallback(async () => {
+    activeSessionRef.current += 1;
     isProtectingRef.current = false;
     setIsProtecting(false);
     setCaptureStage('IDLE');
-    try {
-      if (recorder.isRecording) {
-        await recorder.stop();
-      }
-    } catch {
-      // Recorder already stopped
-    }
-  }, [recorder]);
+    cancelPendingSleep();
+    await ensureRecorderClean();
+  }, [cancelPendingSleep, ensureRecorderClean]);
+
+  // Clean up recorder & loop cleanly on component unmount
+  useEffect(() => {
+    return () => {
+      activeSessionRef.current += 1;
+      isProtectingRef.current = false;
+      cancelPendingSleep();
+      ensureRecorderClean();
+    };
+  }, [cancelPendingSleep, ensureRecorderClean]);
 
   const triggerManualSos = useCallback(async () => {
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     if (isProtectingRef.current) {
       pendingSosRef.current = true;
+      return;
+    }
+    if (isCapturingRef.current) {
       return;
     }
     try {
@@ -262,7 +359,7 @@ export const LiveMonitorScreen: React.FC<Props> = ({
         await updateCurrentGps();
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await captureAndSendSnippet(1200, true);
+      await captureAndSendSnippet(1200, true, null);
     } catch (err) {
       setCaptureStage('IDLE');
       setStatusError(err instanceof Error ? err.message : 'Manual SOS failed');

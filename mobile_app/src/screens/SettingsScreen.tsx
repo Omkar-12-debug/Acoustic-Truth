@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { checkHealth, simulateGpsTamper } from '../services/api';
+import { detectExpoHostIp } from '../services/storage';
 import { COLORS } from '../theme';
 import type { AppSettings, HealthResponse } from '../types';
 
@@ -12,7 +13,7 @@ interface Props {
   onTamperSimulated: () => void;
 }
 
-const HOTSPOT_PREFIXES = ['192.168.43.x', '192.168.137.x', '172.20.10.x'];
+const HOTSPOT_PREFIXES = ['10.x.x.x', '192.168.43.x', '192.168.137.x', '172.20.10.x'];
 
 export const SettingsScreen: React.FC<Props> = ({
   settings,
@@ -27,6 +28,28 @@ export const SettingsScreen: React.FC<Props> = ({
   const [connMsg, setConnMsg] = useState<string | null>(null);
   const [demoExpanded, setDemoExpanded] = useState(false);
   const [tamperStatus, setTamperStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUrlInput(settings.serverUrl);
+  }, [settings.serverUrl]);
+
+  useEffect(() => {
+    setUserInput(settings.userId);
+  }, [settings.userId]);
+
+  const handleAutoDetect = () => {
+    const host = detectExpoHostIp();
+    if (host) {
+      const detectedUrl = `http://${host}:8000`;
+      setUrlInput(detectedUrl);
+      onUpdateSettings({ serverUrl: detectedUrl });
+      setConnMsg(`Auto-detected from Expo Metro: ${detectedUrl}`);
+    } else {
+      setConnMsg(
+        "Expo Metro host not available as a LAN IP (using Tunnel?). Run 'ipconfig' on laptop and enter IPv4 manually."
+      );
+    }
+  };
 
   const handleSave = () => {
     onUpdateSettings({
@@ -98,6 +121,10 @@ export const SettingsScreen: React.FC<Props> = ({
         </View>
 
         <View style={styles.chipRow}>
+          <TouchableOpacity style={styles.autoDetectBtn} onPress={handleAutoDetect} activeOpacity={0.75}>
+            <Ionicons name="flash-outline" size={12} color={COLORS.emerald} />
+            <Text style={styles.autoDetectText}>Auto-Detect from Expo</Text>
+          </TouchableOpacity>
           {HOTSPOT_PREFIXES.map((prefix) => {
             const presetUrl = `http://${prefix}:8000`;
             const isSelected = urlInput.trim() === presetUrl;
@@ -230,6 +257,22 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 7,
     marginTop: 8,
+  },
+  autoDetectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.emeraldDim,
+    borderWidth: 1,
+    borderColor: COLORS.emerald,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  autoDetectText: {
+    color: COLORS.emerald,
+    fontSize: 11,
+    fontWeight: '800',
   },
   prefixChip: {
     backgroundColor: COLORS.obsidian,
