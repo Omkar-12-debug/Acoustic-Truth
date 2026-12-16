@@ -13,6 +13,7 @@ import {
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
+  useAudioRecorderState,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
@@ -42,6 +43,8 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   const [isProtecting, setIsProtecting] = useState(false);
   const [shakeSosEnabled, setShakeSosEnabled] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [chunksSent, setChunksSent] = useState(0);
+  const [captureStage, setCaptureStage] = useState<'IDLE' | 'RECORDING' | 'UPLOADING'>('IDLE');
   const [gps, setGps] = useState<{
     lat: number | null;
     lon: number | null;
@@ -60,7 +63,11 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   settingsRef.current = settings;
   gpsRef.current = gps;
 
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: true,
+  });
+  const recorderState = useAudioRecorderState(recorder, 200);
 
   // Check backend connectivity on mount and serverUrl change
   const refreshHealth = useCallback(async () => {
@@ -117,6 +124,7 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   // Capture one short snippet and dispatch to FastAPI (used for rolling loop & immediate SOS)
   const captureAndSendSnippet = useCallback(
     async (durationMs: number, forceSos: boolean) => {
+      setCaptureStage('RECORDING');
       await recorder.prepareToRecordAsync();
       recorder.record();
       await new Promise((resolve) => setTimeout(resolve, durationMs));
@@ -124,7 +132,8 @@ export const LiveMonitorScreen: React.FC<Props> = ({
 
       const uri = recorder.uri;
       if (!uri) {
-        return;
+        setCaptureStage('IDLE');
+        throw new Error('Microphone produced no recording URI. Verify Expo Go audio permissions.');
       }
 
       let audioB64 = '';
@@ -142,13 +151,17 @@ export const LiveMonitorScreen: React.FC<Props> = ({
       }
 
       if (!audioB64) {
-        return;
+        setCaptureStage('IDLE');
+        throw new Error('Captured audio buffer is empty. Check microphone access on device.');
       }
 
+      setCaptureStage('UPLOADING');
       const curGps = await updateCurrentGps();
       const s = settingsRef.current;
+      const filename = uri.split('/').pop() || 'chunk.m4a';
       const res = await analyzeAudioChunk(s.serverUrl, {
         audio_b64: audioB64,
+        filename,
         sample_rate: 44100,
         user_id: s.userId,
         latitude: curGps.lat,
@@ -159,8 +172,10 @@ export const LiveMonitorScreen: React.FC<Props> = ({
         speech_suppression: s.speechSuppression,
         always_enhance_bg: true,
       });
+      setChunksSent((count) => count + 1);
       setConnected(true);
       setStatusError(null);
+      setCaptureStage('IDLE');
       onAnalysisResult(res);
     },
     [onAnalysisResult, recorder, updateCurrentGps]
@@ -176,12 +191,16 @@ export const LiveMonitorScreen: React.FC<Props> = ({
         try {
           await captureAndSendSnippet(2000, sosNow);
         } catch (err) {
+          setCaptureStage('IDLE');
           const msg = err instanceof Error ? err.message : 'Chunk upload error';
           setStatusError(msg);
+          // Back off briefly on failure so UI stays responsive
+          await new Promise((resolve) => setTimeout(resolve, 1000));
         }
       }
     } finally {
       loopActiveRef.current = false;
+      setCaptureStage('IDLE');
     }
   }, [captureAndSendSnippet]);
 
@@ -189,17 +208,25 @@ export const LiveMonitorScreen: React.FC<Props> = ({
     setStatusError(null);
     const micPerm = await requestRecordingPermissionsAsync();
     if (!micPerm.granted) {
-      setStatusError('Microphone permission is required for Acoustic Truth monitoring.');
+      setStatusError('Microphone permission denied — enable Mic access for Expo Go in phone Settings');
       return;
     }
     const locPerm = await Location.requestForegroundPermissionsAsync();
     if (locPerm.granted) {
       await updateCurrentGps();
     }
-    await setAudioModeAsync({
-      allowsRecording: true,
-      playsInSilentMode: true,
-    });
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+    } catch (err) {
+      setStatusError(
+        `Audio session init failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+      return;
+    }
+    setChunksSent(0);
     isProtectingRef.current = true;
     setIsProtecting(true);
     runRollingLoop();
@@ -208,6 +235,7 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   const stopProtection = useCallback(async () => {
     isProtectingRef.current = false;
     setIsProtecting(false);
+    setCaptureStage('IDLE');
     try {
       if (recorder.isRecording) {
         await recorder.stop();
@@ -226,7 +254,7 @@ export const LiveMonitorScreen: React.FC<Props> = ({
     try {
       const micPerm = await requestRecordingPermissionsAsync();
       if (!micPerm.granted) {
-        setStatusError('Microphone permission required for Silent SOS.');
+        setStatusError('Microphone permission denied — enable Mic access for Expo Go in phone Settings');
         return;
       }
       const locPerm = await Location.requestForegroundPermissionsAsync();
@@ -236,6 +264,7 @@ export const LiveMonitorScreen: React.FC<Props> = ({
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await captureAndSendSnippet(1200, true);
     } catch (err) {
+      setCaptureStage('IDLE');
       setStatusError(err instanceof Error ? err.message : 'Manual SOS failed');
     }
   }, [captureAndSendSnippet, updateCurrentGps]);
@@ -271,6 +300,14 @@ export const LiveMonitorScreen: React.FC<Props> = ({
   const dispLat = latestResponse?.latitude ?? gps.lat;
   const dispLon = latestResponse?.longitude ?? gps.lon;
   const dispAcc = latestResponse?.location_accuracy_m ?? gps.acc;
+  const meterDb = recorderState.metering;
+  const micLevelPct = isProtecting
+    ? meterDb !== undefined
+      ? Math.max(8, Math.min(100, Math.round(((meterDb + 60) / 60) * 100)))
+      : captureStage === 'RECORDING'
+        ? 45
+        : 20
+    : 0;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -315,20 +352,30 @@ export const LiveMonitorScreen: React.FC<Props> = ({
               size={28}
               color={isProtecting ? COLORS.crimson : COLORS.cyan}
             />
-            <View style={{ marginLeft: 12 }}>
+            <View style={{ flex: 1, marginLeft: 12 }}>
               <Text
                 style={[
                   styles.protectTitle,
                   { color: isProtecting ? COLORS.crimson : COLORS.cyan },
                 ]}
               >
-                {isProtecting ? 'STOP PROTECTION' : 'START PROTECTION'}
+                {isProtecting ? 'PROTECTION ARMED • STOP' : 'START PROTECTION'}
               </Text>
               <Text style={styles.protectSub}>
                 {isProtecting
-                  ? 'Streaming 2.0s rolling window to FastAPI + BNEM'
+                  ? `Chunks Sent: ${chunksSent} | Mic ${recorderState.isRecording || captureStage === 'RECORDING' ? 'Active' : captureStage === 'UPLOADING' ? 'Syncing' : 'Ready'}`
                   : 'Tap to arm continuous smartphone safety monitoring'}
               </Text>
+              {isProtecting && (
+                <View style={styles.micMeterWrap}>
+                  <View style={styles.micMeterTrack}>
+                    <View style={[styles.micMeterFill, { width: `${micLevelPct}%` }]} />
+                  </View>
+                  <Text style={styles.micMeterText}>
+                    {meterDb !== undefined ? `${meterDb.toFixed(0)} dBFS` : captureStage}
+                  </Text>
+                </View>
+              )}
             </View>
           </TouchableOpacity>
         </Animated.View>
@@ -465,6 +512,28 @@ const styles = StyleSheet.create({
   },
   protectTitle: { fontSize: 16, fontWeight: '800', letterSpacing: 0.4 },
   protectSub: { color: COLORS.muted, fontSize: 11.5, marginTop: 2 },
+  micMeterWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 7,
+  },
+  micMeterTrack: {
+    flex: 1,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: COLORS.obsidian,
+    overflow: 'hidden',
+  },
+  micMeterFill: {
+    height: '100%',
+    backgroundColor: COLORS.emerald,
+  },
+  micMeterText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
   gridRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
   card: {
     flex: 1,

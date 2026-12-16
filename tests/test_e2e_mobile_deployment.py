@@ -277,3 +277,55 @@ def test_e2e_4_memory_ceiling_zero_voice_and_tamper_detection(tmp_path):
     t_json = tamper_res.json()
     assert t_json["chain_valid"] is False
     assert "HMAC" in t_json["error"]
+
+
+def test_e2e_5_android_m4a_container_decode(tmp_path):
+    """
+    Test 5 — Android Expo M4A (AAC / 44.1 kHz stereo) Container Decode:
+      - Synthesizes an in-memory .m4a (AAC in MP4/M4A container) mimicking expo-audio HIGH_QUALITY on Android.
+      - POSTs base64 payload + filename='recording.m4a' to /api/analyze-chunk.
+      - Verifies 200 OK, clean 16 kHz mono decode, and valid BNEM WAV response without 500 error.
+    """
+    import av
+
+    in_sr = 44100
+    duration_s = 1.5
+    t = np.linspace(0.0, duration_s, int(in_sr * duration_s), endpoint=False, dtype=np.float32)
+    stereo = np.stack([0.25 * np.sin(2.0 * np.pi * 440.0 * t), 0.25 * np.sin(2.0 * np.pi * 440.0 * t)], axis=0)
+
+    bio = io.BytesIO()
+    with av.open(bio, mode="w", format="ipod") as container:
+        stream = container.add_stream("aac", rate=in_sr)
+        stream.layout = "stereo"
+        pcm_int16 = np.clip(stereo * 32767.0, -32768, 32767).astype(np.int16)
+        frame = av.AudioFrame.from_ndarray(pcm_int16, format="s16p", layout="stereo")
+        frame.sample_rate = in_sr
+        for pkt in stream.encode(frame):
+            container.mux(pkt)
+        for pkt in stream.encode():
+            container.mux(pkt)
+
+    m4a_bytes = bio.getvalue()
+    assert b"ftyp" in m4a_bytes[:16]
+
+    app = create_app(db_path=str(tmp_path / "e2e_m4a.db"))
+    client = TestClient(app)
+    res = client.post(
+        "/api/analyze-chunk",
+        json={
+            "audio_b64": base64.b64encode(m4a_bytes).decode("ascii"),
+            "filename": "recording.m4a",
+            "sample_rate": in_sr,
+            "user_id": "android_m4a_user",
+            "latitude": 18.4575,
+            "longitude": 73.8508,
+            "force_sos": True,
+            "always_enhance_bg": True,
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["triggered"] is True
+    assert data["buffer_valid_seconds"] == pytest.approx(duration_s, abs=0.2)
+    assert data["enhanced_background_wav_b64"] is not None
+    assert base64.b64decode(data["enhanced_background_wav_b64"])[:4] == b"RIFF"

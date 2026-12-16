@@ -2,11 +2,14 @@ import base64
 import io
 import math
 import os
+import shutil
 import sqlite3
+import subprocess
+import tempfile
 import threading
 from typing import Any, Dict, Optional, Tuple
 
-import librosa
+import av
 import numpy as np
 import scipy.signal as signal
 import soundfile as sf
@@ -25,37 +28,129 @@ class TamperRequest(BaseModel):
     value: Optional[Any] = None
 
 
+def _decode_with_pyav(raw_bytes: bytes) -> Tuple[np.ndarray, int]:
+    """Decode M4A/3GP/AAC/MP4/OGG/WebM/MP3 containers directly from memory via PyAV."""
+    bio = io.BytesIO(raw_bytes)
+    with av.open(bio) as container:
+        audio_stream = next((s for s in container.streams if s.type == "audio"), None)
+        if audio_stream is None:
+            raise ValueError("No audio stream found inside container.")
+        in_sr = int(audio_stream.rate or 16000)
+        chunks = []
+        for frame in container.decode(audio_stream):
+            arr = frame.to_ndarray()
+            if np.issubdtype(arr.dtype, np.integer):
+                arr = arr.astype(np.float32) / float(np.iinfo(arr.dtype).max)
+            else:
+                arr = arr.astype(np.float32)
+
+            if frame.format.is_planar:
+                if arr.ndim == 2 and arr.shape[0] > 1:
+                    mono = np.mean(arr, axis=0)
+                else:
+                    mono = arr.reshape(-1)
+            else:
+                n_ch = len(frame.layout.channels) if getattr(frame, "layout", None) else 1
+                flat = arr.reshape(-1)
+                if n_ch > 1:
+                    usable = (len(flat) // n_ch) * n_ch
+                    mono = flat[:usable].reshape(-1, n_ch).mean(axis=1)
+                else:
+                    mono = flat
+            if len(mono) > 0:
+                chunks.append(mono)
+            if frame.sample_rate:
+                in_sr = int(frame.sample_rate)
+
+        if not chunks:
+            raise ValueError("Decoded 0 audio samples from container.")
+        return np.concatenate(chunks).astype(np.float32), in_sr
+
+
+def _decode_with_ffmpeg(raw_bytes: bytes, ext: str = ".m4a", target_sr: int = 16000) -> Tuple[np.ndarray, int]:
+    """Fallback decoder using system ffmpeg for containers requiring seekable disk input."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg binary not found on PATH.")
+    safe_ext = ext if ext.startswith(".") and len(ext) <= 8 else ".bin"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=safe_ext, delete=False) as tmp:
+            tmp.write(raw_bytes)
+            tmp_path = tmp.name
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-v",
+                "error",
+                "-i",
+                tmp_path,
+                "-f",
+                "f32le",
+                "-acodec",
+                "pcm_f32le",
+                "-ac",
+                "1",
+                "-ar",
+                str(target_sr),
+                "pipe:1",
+            ],
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
+        audio = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+        if len(audio) == 0:
+            raise ValueError("ffmpeg returned 0 audio samples.")
+        return audio, target_sr
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 def _decode_raw_or_container_audio(
     raw_bytes: bytes,
     declared_sr: int = 16000,
     target_sr: int = 16000,
     pcm_format: str = "int16",
+    filename: Optional[str] = None,
 ) -> Tuple[np.ndarray, int]:
     """
-    Decodes an audio byte payload (WAV/M4A/FLAC/MP3 container OR raw PCM16/float32 bytes)
+    Decodes an audio byte payload (WAV/M4A/3GP/AAC/FLAC/OGG/WebM/MP3 OR raw PCM16/float32 bytes)
     into a 16 kHz float32 mono numpy array via resample_poly.
     """
     if not raw_bytes:
         raise ValueError("Empty audio bytes payload.")
 
-    # Container formats (WAV/RIFF, FLAC, OGG, M4A, MP3)
+    ext = os.path.splitext(filename or "")[1].lower()
+    is_adts_aac = len(raw_bytes) >= 2 and raw_bytes[0] == 0xFF and (raw_bytes[1] & 0xF6) == 0xF0
     is_container = (
         raw_bytes[:4] == b"RIFF"
         or raw_bytes[:4] == b"fLaC"
         or raw_bytes[:4] == b"OggS"
         or b"ftyp" in raw_bytes[:16]
         or raw_bytes[:3] == b"ID3"
+        or raw_bytes[:4] == b"\x1aE\xdf\xa3"
+        or raw_bytes[:5] == b"#!AMR"
+        or is_adts_aac
+        or ext in {".wav", ".m4a", ".3gp", ".mp4", ".aac", ".flac", ".ogg", ".webm", ".mp3", ".amr"}
     )
     if is_container:
-        bio = io.BytesIO(raw_bytes)
         try:
-            audio, in_sr = sf.read(bio, dtype="float32")
+            bio = io.BytesIO(raw_bytes)
+            arr, sr = sf.read(bio, dtype="float32")
+            arr = np.asarray(arr, dtype=np.float32)
+            if arr.ndim > 1:
+                arr = np.mean(arr, axis=0 if arr.shape[0] <= arr.shape[1] else 1)
+            audio, in_sr = arr, int(sr)
         except Exception:
-            bio.seek(0)
-            audio, in_sr = librosa.load(bio, sr=None, mono=False)
-        audio = np.asarray(audio, dtype=np.float32)
-        if audio.ndim > 1:
-            audio = np.mean(audio, axis=0 if audio.shape[0] <= audio.shape[1] else 1)
+            try:
+                audio, in_sr = _decode_with_pyav(raw_bytes)
+            except Exception:
+                audio, in_sr = _decode_with_ffmpeg(raw_bytes, ext=ext or ".m4a", target_sr=target_sr)
     else:
         # Raw PCM fallback: try soundfile first, then raw int16/float32 bytes
         try:
@@ -183,6 +278,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             if upload is None:
                 raise HTTPException(status_code=400, detail="Missing 'file' field in multipart upload.")
             raw_bytes = await upload.read()
+            filename = getattr(upload, "filename", None)
             user_id = str(form.get("user_id") or "mobile_user")
             in_sr = int(form.get("sample_rate") or 16000)
             pcm_fmt = str(form.get("pcm_format") or "int16")
@@ -206,6 +302,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 raw_bytes = base64.b64decode(b64)
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid base64 audio: {exc}")
+            filename = body.get("filename")
             user_id = str(body.get("user_id") or "mobile_user")
             in_sr = int(body.get("sample_rate") or 16000)
             pcm_fmt = str(body.get("pcm_format") or "int16")
@@ -219,7 +316,13 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             log_periodic = _bool(body.get("log_periodic"), False)
 
         try:
-            audio_16k, _ = _decode_raw_or_container_audio(raw_bytes, declared_sr=in_sr, target_sr=16000, pcm_format=pcm_fmt)
+            audio_16k, _ = _decode_raw_or_container_audio(
+                raw_bytes,
+                declared_sr=in_sr,
+                target_sr=16000,
+                pcm_format=pcm_fmt,
+                filename=filename,
+            )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Audio decoding failed: {exc}")
 
@@ -259,7 +362,11 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
                 in_sr = int(msg.get("sample_rate") or 16000)
                 pcm_fmt = str(msg.get("pcm_format") or "int16")
                 audio_16k, _ = _decode_raw_or_container_audio(
-                    raw_bytes, declared_sr=in_sr, target_sr=16000, pcm_format=pcm_fmt
+                    raw_bytes,
+                    declared_sr=in_sr,
+                    target_sr=16000,
+                    pcm_format=pcm_fmt,
+                    filename=msg.get("filename"),
                 )
 
                 res = engine.process_chunk(

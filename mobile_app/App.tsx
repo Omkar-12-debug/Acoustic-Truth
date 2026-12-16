@@ -68,9 +68,13 @@ export default function App() {
       <ExpoStatusBar style="light" />
       {/* Executive Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.brandTitle}>SANATAN KALKI - Acoustic Truth</Text>
-          <Text style={styles.brandSub}>Mobile Forensic Ambient &amp; Safety Engine</Text>
+        <View style={styles.brandCol}>
+          <Text style={styles.brandTitle} numberOfLines={1}>
+            SANATAN KALKI - Acoustic Truth
+          </Text>
+          <Text style={styles.brandSub} numberOfLines={1}>
+            Mobile Forensic Ambient &amp; Safety Engine
+          </Text>
         </View>
         <View style={styles.zeroVoiceBadge}>
           <Text style={styles.zeroVoiceText}>Zero-Voice</Text>
@@ -148,10 +152,16 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.border,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    gap: 10,
+  },
+  brandCol: {
+    flex: 1,
+    minWidth: 0,
   },
   brandTitle: { color: COLORS.text, fontSize: 15, fontWeight: '800', letterSpacing: 0.3 },
   brandSub: { color: COLORS.muted, fontSize: 10.5, marginTop: 1 },
   zeroVoiceBadge: {
+    flexShrink: 0,
     backgroundColor: COLORS.emeraldDim,
     borderWidth: 1,
     borderColor: COLORS.emerald,

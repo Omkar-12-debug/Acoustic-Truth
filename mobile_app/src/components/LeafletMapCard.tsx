@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View, Text } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
+import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme';
 import type { IncidentPin } from '../types';
 
@@ -34,6 +35,9 @@ export const LeafletMapCard: React.FC<Props> = ({ latitude, longitude, pins }) =
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0B0F19; }
+    .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+    }
     .pulse-dot {
       width: 16px; height: 16px; border-radius: 50%;
       background: #06B6D4; border: 2px solid #F9FAFB;
@@ -45,26 +49,38 @@ export const LeafletMapCard: React.FC<Props> = ({ latitude, longitude, pins }) =
       70% { box-shadow: 0 0 0 14px rgba(6, 182, 212, 0); }
       100% { box-shadow: 0 0 0 0 rgba(6, 182, 212, 0); }
     }
-    .leaflet-control-attribution { font-size: 9px !important; background: rgba(11,15,25,0.75) !important; color: #9CA3AF !important; }
+    .leaflet-control-attribution { font-size: 9px !important; background: rgba(11,15,25,0.78) !important; color: #9CA3AF !important; }
+    .leaflet-control-attribution a { color: #06B6D4 !important; }
   </style>
 </head>
 <body>
   <div id="map"></div>
   <script>
-    var map = L.map('map', { zoomControl: false }).setView([${initialLat}, ${initialLon}], 16);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    var currentLat = ${initialLat};
+    var currentLon = ${initialLon};
+    var map = L.map('map', { zoomControl: false }).setView([currentLat, currentLon], 16);
+
+    var osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
+      attribution: '&copy; OpenStreetMap contributors'
     }).addTo(map);
 
     var userIcon = L.divIcon({ className: '', html: '<div class="pulse-dot"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    var userMarker = L.marker([${initialLat}, ${initialLon}], { icon: userIcon }).addTo(map);
+    var userMarker = L.marker([currentLat, currentLon], { icon: userIcon }).addTo(map);
     var pinsLayer = L.layerGroup().addTo(map);
+
+    window.recenterMap = function(lat, lon) {
+      var targetLat = (lat !== null && lat !== undefined && !isNaN(lat)) ? lat : currentLat;
+      var targetLon = (lon !== null && lon !== undefined && !isNaN(lon)) ? lon : currentLon;
+      map.setView([targetLat, targetLon], 16, { animate: true });
+    };
 
     window.updateLiveMap = function(lat, lon, pins) {
       if (lat !== null && lon !== null && !isNaN(lat) && !isNaN(lon)) {
+        currentLat = lat;
+        currentLon = lon;
         userMarker.setLatLng([lat, lon]);
-        map.panTo([lat, lon], { animate: true, duration: 0.5 });
+        map.setView([lat, lon], 16, { animate: true });
       }
       pinsLayer.clearLayers();
       if (Array.isArray(pins)) {
@@ -93,20 +109,36 @@ export const LeafletMapCard: React.FC<Props> = ({ latitude, longitude, pins }) =
     );
   }, [latitude, longitude, pins]);
 
+  const handleRecenter = useCallback(() => {
+    const latArg = latitude !== null ? String(latitude) : 'null';
+    const lonArg = longitude !== null ? String(longitude) : 'null';
+    webViewRef.current?.injectJavaScript(
+      `window.recenterMap && window.recenterMap(${latArg}, ${lonArg}); true;`
+    );
+  }, [latitude, longitude]);
+
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <Text style={styles.title}>LIVE GEOSPATIAL SAFETY MAP (OPENSTREETMAP)</Text>
-        <Text style={styles.pinCount}>{pins.length} pins</Text>
+        <Text style={styles.title}>LIVE GEOSPATIAL SAFETY MAP</Text>
+        <View style={styles.headerActions}>
+          <Text style={styles.pinCount}>{pins.length} pins</Text>
+          <TouchableOpacity style={styles.recenterBtn} onPress={handleRecenter} activeOpacity={0.75}>
+            <Ionicons name="locate-outline" size={12} color={COLORS.cyan} />
+            <Text style={styles.recenterText}>Recenter</Text>
+          </TouchableOpacity>
+        </View>
       </View>
       <View style={styles.webWrap}>
         <TypedWebView
           ref={webViewRef}
           source={{ html: htmlContent }}
           style={styles.webview}
-          javaScriptEnabled
-          domStorageEnabled
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
           originWhitelist={['*']}
+          mixedContentMode="always"
+          userAgent="SanatanKalkiAcousticTruth/3.0"
           scrollEnabled={false}
         />
       </View>
@@ -138,9 +170,30 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   pinCount: {
     color: COLORS.cyan,
     fontSize: 11,
+    fontWeight: '700',
+  },
+  recenterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.cyanDim,
+    borderWidth: 1,
+    borderColor: COLORS.cyan,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  recenterText: {
+    color: COLORS.cyan,
+    fontSize: 10.5,
     fontWeight: '700',
   },
   webWrap: {

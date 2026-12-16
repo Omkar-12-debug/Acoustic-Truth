@@ -12,6 +12,8 @@ interface Props {
   onTamperSimulated: () => void;
 }
 
+const HOTSPOT_PREFIXES = ['192.168.43.x', '192.168.137.x', '172.20.10.x'];
+
 export const SettingsScreen: React.FC<Props> = ({
   settings,
   onUpdateSettings,
@@ -36,8 +38,13 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const handleTestConnection = async () => {
     const cleanUrl = urlInput.trim().replace(/\/+$/, '');
+    if (cleanUrl.includes('.x')) {
+      setHealthInfo(null);
+      setConnMsg("Replace '.x' with your laptop's actual Wi-Fi IPv4 last octet from 'ipconfig'.");
+      return;
+    }
     onUpdateSettings({ serverUrl: cleanUrl, userId: userInput.trim() || 'omkar_phone_demo' });
-    setConnMsg('Testing /health...');
+    setConnMsg('Testing /health (8s timeout)...');
     try {
       const { health, latencyMs } = await checkHealth(cleanUrl);
       setHealthInfo({ data: health, latencyMs });
@@ -81,6 +88,33 @@ export const SettingsScreen: React.FC<Props> = ({
           autoCapitalize="none"
           autoCorrect={false}
         />
+
+        <View style={styles.hintBox}>
+          <Ionicons name="information-circle-outline" size={14} color={COLORS.cyan} />
+          <Text style={styles.hintText}>
+            Tip: Run &apos;ipconfig&apos; on your laptop and enter your Wi-Fi IPv4 (e.g.,
+            http://192.168.43.x:8000 or http://192.168.137.x:8000).
+          </Text>
+        </View>
+
+        <View style={styles.chipRow}>
+          {HOTSPOT_PREFIXES.map((prefix) => {
+            const presetUrl = `http://${prefix}:8000`;
+            const isSelected = urlInput.trim() === presetUrl;
+            return (
+              <TouchableOpacity
+                key={prefix}
+                style={[styles.prefixChip, isSelected && styles.prefixChipActive]}
+                onPress={() => setUrlInput(presetUrl)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.prefixChipText, isSelected && styles.prefixChipTextActive]}>
+                  {prefix}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         <Text style={[styles.label, { marginTop: 12 }]}>USER ID (MULTI-USER SQLITE WAL)</Text>
         <TextInput
@@ -172,6 +206,50 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     marginTop: 6,
     fontSize: 13,
+  },
+  hintBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: COLORS.obsidian,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    marginTop: 8,
+  },
+  hintText: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginTop: 8,
+  },
+  prefixChip: {
+    backgroundColor: COLORS.obsidian,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  prefixChipActive: {
+    backgroundColor: COLORS.cyanDim,
+    borderColor: COLORS.cyan,
+  },
+  prefixChipText: {
+    color: COLORS.muted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  prefixChipTextActive: {
+    color: COLORS.cyan,
   },
   btnRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   saveBtn: {
