@@ -47,9 +47,17 @@ mobile_app/.expo/
 mobile_app/dist/
 mobile_app/web-build/
 mobile_app/*.jks
+mobile_app/*.keystore
 mobile_app/*.p8
 mobile_app/*.p12
 mobile_app/*.key
 mobile_app/*.mobileprovision
 mobile_app/*.orig.*
+
+# Standalone APK binaries & local tool executables (publish APKs in GitHub Releases)
+*.jks
+*.keystore
+*.apk
+releases/*.apk
+tools/*.exe
 
