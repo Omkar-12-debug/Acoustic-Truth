@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "SANATAN KALKI - Acoustic Truth",
-    "slug": "acoustic-truth",
+    "slug": "acoustic-truth-mobile",
     "version": "3.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,6 +19,7 @@
       }
     },
     "android": {
+      "package": "com.sanatankalki.acoustictruth",
       "adaptiveIcon": {
         "backgroundColor": "#0B0F19",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -27,6 +28,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
+        "android.permission.INTERNET",
         "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -47,6 +49,14 @@
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "Allow SANATAN KALKI Acoustic Truth to attach GPS coordinates to safety audit records."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
         }
       ]
     ]

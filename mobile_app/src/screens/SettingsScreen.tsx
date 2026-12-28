@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 
 import { checkHealth, simulateGpsTamper } from '../services/api';
@@ -47,6 +48,34 @@ export const SettingsScreen: React.FC<Props> = ({
     } else {
       setConnMsg(
         "Expo Metro host not available as a LAN IP (using Tunnel?). Run 'ipconfig' on laptop and enter IPv4 manually."
+      );
+    }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const raw = await Clipboard.getStringAsync();
+      const cleaned = raw.trim().replace(/\/+$/, '');
+      if (!cleaned) {
+        setConnMsg('Clipboard is empty. Copy your FastAPI LAN or Cloudflare URL first.');
+        return;
+      }
+      if (cleaned.includes('*')) {
+        setConnMsg(
+          'Clipboard contains a wildcard (*) placeholder (e.g., https://*.trycloudflare.com). Copy the exact active tunnel URL instead.'
+        );
+        return;
+      }
+      if (!/^https?:\/\//i.test(cleaned)) {
+        setConnMsg(`Invalid URL in clipboard: "${cleaned}". Expected http:// or https://`);
+        return;
+      }
+      setUrlInput(cleaned);
+      onUpdateSettings({ serverUrl: cleaned });
+      setConnMsg(`Pasted & saved: ${cleaned}`);
+    } catch (err) {
+      setConnMsg(
+        `Clipboard read failed: ${err instanceof Error ? err.message : 'Permission denied'}`
       );
     }
   };
@@ -101,7 +130,17 @@ export const SettingsScreen: React.FC<Props> = ({
       </Text>
 
       <View style={styles.card}>
-        <Text style={styles.label}>BACKEND SERVER URL</Text>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>BACKEND SERVER URL</Text>
+          <TouchableOpacity
+            style={styles.pasteBtn}
+            onPress={handlePasteFromClipboard}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="clipboard-outline" size={12} color={COLORS.cyan} />
+            <Text style={styles.pasteBtnText}>Paste from Clipboard</Text>
+          </TouchableOpacity>
+        </View>
         <TextInput
           style={styles.input}
           value={urlInput}
@@ -223,6 +262,28 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   label: { color: COLORS.muted, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.5 },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  pasteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.cyanDim,
+    borderWidth: 1,
+    borderColor: COLORS.cyan,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  pasteBtnText: {
+    color: COLORS.cyan,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
   input: {
     backgroundColor: COLORS.obsidian,
     borderWidth: 1,
